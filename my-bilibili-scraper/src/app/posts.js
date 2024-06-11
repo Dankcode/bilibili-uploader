@@ -1,24 +1,21 @@
-import nextConnect from 'next-connect';
-import { pool } from './db.js'; // Import the connection pool
-
-const handler = nextConnect();
-
-handler.post(async (req, res) => {
-  const { Chinese_Name, Chinese_Desc, Eng_Name, Eng_Desc, BiliURL, Valid, Upload_Date, YoutubeURL } = req.body;
-
+import { sql } from '@vercel/postgres';
+import { NextResponse } from 'next/server';
+ 
+export async function GET(request) {
   try {
-    const client = await pool.connect();
-    const result = await client.query(
-      'INSERT INTO your_table_name (Chinese_Name, Chinese_Desc, Eng_Name, Eng_Desc, BiliURL, Valid, Upload_Date, YoutubeURL) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-      [Chinese_Name, Chinese_Desc, Eng_Name, Eng_Desc, BiliURL, Valid, Upload_Date, YoutubeURL]
-    );
-
-    client.release();
-    res.status(200).json({ success: true });
+    const result =
+      await sql`CREATE TABLE IF NOT EXIST ${user_name} ( 
+        Chinese_Name varchar(255), 
+        Chinese_Desc varchar(255), 
+        Eng_Name varchar(255), 
+        Eng_Desc varchar(255), 
+        BiliURL varchar(255), 
+        Valid_Upload varchar(255), 
+        Upload_Date varchar(255), 
+        YoutubeURL varchar(255), 
+      );`;
+    return NextResponse.json({ result }, { status: 200 });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Error creating post' });
+    return NextResponse.json({ error }, { status: 500 });
   }
-});
-
-export default handler;
+}
