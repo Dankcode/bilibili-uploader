@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { withEditor } from '../../videoEditor/client.js';
+import { withEditor, isTransientEditorError } from '../../videoEditor/client.js';
 import { agentInputRequired } from '../agentInput.js';
 
 export const id = 'videoEditor';
@@ -32,9 +32,68 @@ export async function testConnection(credentials = {}) {
   }
 }
 
+// Same value as DEFERRED_CODE in release/governor.js (not imported here so this
+// module stays free of the database). The pipeline puts a step that throws this
+// back in the queue without spending one of the job's retries.
+export const EDITOR_DEFERRED_CODE = 'RELEASE_DEFERRED';
+// Waits between automatic tries when the editor is unreachable or times out:
+// 5, 10, 20, 40, 60 minutes. After that the step fails as before.
+export const TRANSIENT_DEFER_MINUTES = [5, 10, 20, 40, 60];
+const TRANSIENT_STATE_FILE = 'video-editor-transient.json';
+
+/**
+ * Failsafe around the editor step. When the editor MCP times out or the
+ * connection drops (e.g. 2026-11-28: "MCP -32001: Request timed out" while
+ * connecting), the client has already retried a few times in place. If it is
+ * still unreachable, the step is deferred and the job continues on its own a
+ * few minutes later from the saved checkpoint, instead of failing and waiting
+ * for a person to press retry.
+ *
+ * Not deferred: a submission whose outcome is unknown (the checkpoint's
+ * `pending` guard still asks for inspection, so a render is never sent twice),
+ * errors that are not timeouts/connection problems, and anything after the
+ * last scheduled try.
+ */
+export async function process(inputPath, options = {}, onProgress = () => {}, credentials = {}, currentMeta = {}, context = {}) {
+  const transientPath = context.workDir ? path.join(context.workDir, TRANSIENT_STATE_FILE) : `${inputPath}.${TRANSIENT_STATE_FILE}`;
+  const schedule = Array.isArray(credentials.transientDeferMinutes) ? credentials.transientDeferMinutes : TRANSIENT_DEFER_MINUTES;
+  try {
+    const result = await processOnce(inputPath, options, onProgress, credentials, currentMeta, context);
+    await fsp.rm(transientPath, { force: true });
+    return result;
+  } catch (error) {
+    if (!isTransientEditorError(error) || error?.code === 'AGENT_INPUT_REQUIRED') throw error;
+    const checkpointPath = context.workDir ? path.join(context.workDir, 'video-editor.json') : `${inputPath}.video-editor.json`;
+    const checkpoint = readJson(checkpointPath);
+    if (checkpoint?.pending) throw error;
+    const previous = readJson(transientPath) || { tries: 0 };
+    if (previous.tries >= schedule.length) {
+      await fsp.rm(transientPath, { force: true });
+      error.message = `${error.message} (gave up after ${previous.tries} automatic retr${previous.tries === 1 ? 'y' : 'ies'}; the video editor stayed unreachable)`;
+      throw error;
+    }
+    const minutes = Number(schedule[previous.tries]) || 5;
+    const nextEligibleAt = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    const tries = previous.tries + 1;
+    await fsp.mkdir(path.dirname(transientPath), { recursive: true });
+    await fsp.writeFile(transientPath, JSON.stringify({ tries, lastError: error.message, at: new Date().toISOString(), nextEligibleAt }, null, 2));
+    const reason = `Video editor unreachable (${error.message}); automatic retry ${tries}/${schedule.length} in ${minutes} min`;
+    const deferred = new Error(reason);
+    deferred.code = EDITOR_DEFERRED_CODE;
+    deferred.nextEligibleAt = nextEligibleAt;
+    deferred.reason = reason;
+    deferred.cause = error;
+    throw deferred;
+  }
+}
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
 // Media bytes use the editor's streaming file API; every editing operation uses MCP.
 // The uploader owns only this checkpoint and its downloaded publishing asset.
-export async function process(inputPath, options = {}, onProgress = () => {}, credentials = {}, currentMeta = {}, context = {}) {
+async function processOnce(inputPath, options = {}, onProgress = () => {}, credentials = {}, currentMeta = {}, context = {}) {
   if (!inputPath || !path.isAbsolute(inputPath) || !fs.statSync(inputPath).isFile()) throw new Error('Video editor requires an existing absolute video path.');
   const mode = options.mode || 'localize';
   if (!['localize', 'render', 'clean'].includes(mode)) throw new Error('Video editor mode must be localize, render or clean.');

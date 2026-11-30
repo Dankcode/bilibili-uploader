@@ -24,12 +24,15 @@ async function fixture(t, overrides = {}) {
   const server = http.createServer(async (request, response) => {
     requests.push({ url: request.url, authorization: request.headers.authorization });
     if (request.headers.authorization !== 'Bearer test-secret') { response.writeHead(401).end(); return; }
+    if (request.url.startsWith('/mcp') && state.hangMcp) return; // never answers: the client times out (MCP -32001)
+    if (request.url.startsWith('/mcp') && state.dropConnects > 0) { state.dropConnects -= 1; response.writeHead(503).end(); return; }
     if (request.url.startsWith('/mcp') && request.method === 'POST') {
       let body = ''; for await (const chunk of request) body += chunk;
       const mcp = new Server({ name: 'video-automation-fixture', version: '1.0.0' }, { capabilities: { tools: {} } });
       mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.filter((name) => name !== state.missingTool).map((name) => ({ name, inputSchema: { type: 'object' } })) }));
       mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
         calls.push(params);
+        if (state.hangTool === params.name) await new Promise(() => {});
         let data;
         switch (params.name) {
           case 'get_status': data = { ffmpeg: { ready: true }, providers: state.providers, capabilities: state.capabilities || {} }; break;
@@ -361,4 +364,56 @@ test('the worker parks a job in review:translation, the agent answers once, and 
   assert.match(f.calls.find((call) => call.name === 'apply_translation').arguments.srt, /Good evening/);
   assert.ok(current.assets.some((asset) => asset.kind === 'captions'), 'captions asset recorded');
   assert.equal(f.calls.filter((call) => call.name === 'transcribe').length, 1);
+});
+
+// Failsafe for the 2026-11-28 failure: "MCP -32001: Request timed out" while connecting.
+const quick = (credentials, extra = {}) => ({ ...credentials, retryDelayMs: 0, connectTimeoutMs: 200, connectAttempts: 2, ...extra });
+
+test('a brief editor outage while connecting is retried in place and the step completes', async (t) => {
+  const f = await fixture(t, { dropConnects: 2 });
+  const result = await editVideo(f.input, {}, undefined, quick(f.credentials, { connectAttempts: 4 }));
+  assert.equal(fs.readFileSync(result.outputPath, 'utf8'), 'finished-video');
+});
+
+test('an editor that stays unreachable defers the step instead of failing it, then resumes', async (t) => {
+  const { DEFERRED_CODE } = await import('../src/lib/release/governor.js');
+  const f = await fixture(t, { hangMcp: true });
+  const before = Date.now();
+  const error = await editVideo(f.input, {}, undefined, quick(f.credentials)).catch((caught) => caught);
+  assert.equal(error.code, DEFERRED_CODE);
+  assert.match(error.reason, /-32001|Request timed out/);
+  assert.match(error.reason, /automatic retry 1\/5 in 5 min/);
+  const wait = new Date(error.nextEligibleAt).getTime() - before;
+  assert.ok(wait >= 5 * 60 * 1000 - 1000 && wait <= 5 * 60 * 1000 + 5000, String(wait));
+  const marker = `${f.input}.video-editor-transient.json`;
+  assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).tries, 1);
+  f.state.hangMcp = false;
+  const result = await editVideo(f.input, {}, undefined, quick(f.credentials));
+  assert.equal(fs.readFileSync(result.outputPath, 'utf8'), 'finished-video');
+  assert.equal(fs.existsSync(marker), false);
+});
+
+test('after the last automatic retry the step fails with the original error', async (t) => {
+  const f = await fixture(t, { hangMcp: true });
+  const credentials = quick(f.credentials, { transientDeferMinutes: [1] });
+  assert.equal((await editVideo(f.input, {}, undefined, credentials).catch((caught) => caught)).code, 'RELEASE_DEFERRED');
+  const error = await editVideo(f.input, {}, undefined, credentials).catch((caught) => caught);
+  assert.notEqual(error.code, 'RELEASE_DEFERRED');
+  assert.match(error.message, /Request timed out.*gave up after 1 automatic retry/);
+});
+
+test('a timed-out submission with an unknown outcome is not retried automatically', async (t) => {
+  const f = await fixture(t, { hangTool: 'create_project' });
+  const error = await editVideo(f.input, {}, undefined, quick(f.credentials, { callTimeoutMs: 200 })).catch((caught) => caught);
+  assert.notEqual(error.code, 'RELEASE_DEFERRED');
+  assert.match(error.message, /Request timed out/);
+  assert.equal(JSON.parse(fs.readFileSync(`${f.input}.video-editor.json`, 'utf8')).pending, 'project');
+  assert.equal(f.calls.filter((call) => call.name === 'create_project').length, 1);
+});
+
+test('editor errors that are not outages still fail immediately', async (t) => {
+  const f = await fixture(t, { jobStatus: 'failed', jobError: { message: 'Translation unavailable' } });
+  const error = await editVideo(f.input, {}, undefined, quick(f.credentials)).catch((caught) => caught);
+  assert.notEqual(error.code, 'RELEASE_DEFERRED');
+  assert.match(error.message, /Translation unavailable/);
 });
