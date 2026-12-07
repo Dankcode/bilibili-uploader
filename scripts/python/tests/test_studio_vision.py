@@ -351,6 +351,45 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(warnings, [])
 
 
+class FieldTextTests(unittest.TestCase):
+    def test_browser_whitespace_differences_are_equal(self):
+        self.assertTrue(sv.same_field_text('Cats  3 compilation', '\u00a0Cats 3\u3000compilation \n'))
+        self.assertTrue(sv.same_field_text('Line one\nLine two', 'Line one\r\nLine two\n'))
+        self.assertTrue(sv.same_field_text('Cafe\u0301', 'Caf\u00e9'))
+
+    def test_real_differences_are_not_equal(self):
+        self.assertFalse(sv.same_field_text('Cats 3 compilation', 'Cats 4 compilation'))
+        self.assertFalse(sv.same_field_text('Cats 3 compilation', ''))
+        self.assertFalse(sv.same_field_text('Line one\nLine two', 'Line one Line two'))
+
+    def test_describe_difference_gives_lengths_and_first_mismatch(self):
+        note = sv.describe_field_difference('Cats 3 compilation', 'Cats 4 compilation')
+        self.assertIn('expected 18 chars', note)
+        self.assertIn('read back 18 chars', note)
+        self.assertIn('index 5', note)
+
+
+class ReadFieldTests(unittest.TestCase):
+    def desktop(self, clipboard_values):
+        desk = uploader.Desktop.__new__(uploader.Desktop)
+        values = list(clipboard_values)
+        state = {'copied': ''}
+        class Clip:
+            @staticmethod
+            def copy(text): state['copied'] = text
+            @staticmethod
+            def paste(): return values.pop(0) if values else state['copied']
+        class Gui:
+            @staticmethod
+            def hotkey(*keys): return None
+        desk.pyperclip, desk.pyautogui, desk.modifier = Clip, Gui, 'ctrl'
+        return desk
+
+    def test_read_field_waits_for_the_browser_to_fill_the_clipboard(self):
+        desk = self.desktop(['', '', 'Cats 3'])
+        self.assertEqual(desk.read_field(), 'Cats 3')
+
+
 class FlowTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(TMP) / f'flow-{self._testMethodName}'
@@ -368,6 +407,53 @@ class FlowTests(unittest.TestCase):
         self.assertTrue(caught.exception.sent)
         self.assertIn('does not match', str(caught.exception))
         self.assertNotIn('save_button', fake.clicked)
+
+    def test_title_read_back_with_browser_whitespace_still_verifies(self):
+        fake = FakeStudio()
+        reads = {'n': 0}
+        def read_field():
+            text = fake.typed.get(fake.focused, '')
+            if fake.focused == 'details_title_field':
+                return '\u00a0' + text.replace(' ', '\u00a0 ') + '\n'
+            return text
+        fake.read_field = read_field
+        link = uploader.upload(payload(), self.session(fake))
+        self.assertEqual(link['videoId'], 'AbCdEfGhIjK')
+        self.assertIn('save_button', fake.clicked)
+
+    def test_empty_first_read_is_retried_after_clicking_the_field_again(self):
+        fake = FakeStudio()
+        original = fake.read_field
+        reads = {'n': 0}
+        def read_field():
+            reads['n'] += 1
+            return '' if reads['n'] == 1 else original()
+        fake.read_field = read_field
+        uploader.upload(payload(), self.session(fake))
+        self.assertGreaterEqual(fake.clicked.count('details_title_field'), 2)
+        self.assertIn('save_button', fake.clicked)
+
+    def test_unverified_field_saves_a_fresh_screenshot_and_reports_the_difference(self):
+        fake = FakeStudio()
+        fake.read_field = lambda: 'stale clipboard text'
+        session = self.session(fake)
+        before = {}
+        original_grab = session.grab
+        def grab():
+            before['n'] = before.get('n', 0) + 1
+            return original_grab()
+        session.grab = grab
+        original_paste = fake.paste
+        def paste(text, replace=True):
+            before['at_paste'] = before.get('n', 0)
+            original_paste(text, replace)
+        fake.paste = paste
+        with self.assertRaises(uploader.StudioError) as caught:
+            uploader.upload(payload(), session)
+        message = str(caught.exception)
+        self.assertIn('expected', message)
+        self.assertIn('read back', message)
+        self.assertGreater(before['n'], before['at_paste'])
 
     def test_missing_channel_reference_is_refused_before_upload(self):
         self.calibration['templates'].pop('channel_badge')

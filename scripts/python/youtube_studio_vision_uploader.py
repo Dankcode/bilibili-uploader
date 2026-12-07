@@ -59,6 +59,10 @@ RUN_DIR = Path(os.getenv('YOUTUBE_STUDIO_RUN_DIR', 'video-work/studio-runs'))
 LOCK_PATH = Path(os.getenv('YOUTUBE_STUDIO_LOCK', 'video-work/studio-uploader.lock'))
 ZOOM_SCALES = tuple(float(value) for value in os.getenv('YOUTUBE_STUDIO_ZOOM_SCALES', '1.0,0.9,1.1').split(',') if value.strip())
 POLL = float(os.getenv('YOUTUBE_STUDIO_POLL_SECONDS', '0.4'))
+# Studio pre-fills the title with the file name just after the Details step
+# appears; pasting before that finishes can be overwritten.
+FIELD_SETTLE = float(os.getenv('YOUTUBE_STUDIO_FIELD_SETTLE_SECONDS', '1.0'))
+FIELD_TRIES = 3
 Point = namedtuple('Point', 'x y')
 
 EXIT_OK, EXIT_FAILED, EXIT_BAD_INPUT, EXIT_STOPPED = 0, 1, 2, 4
@@ -195,12 +199,20 @@ class Desktop:
     def clear_clipboard(self):
         self.pyperclip.copy('')
 
-    def read_field(self):
+    def read_field(self, timeout=1.5):
+        """Select-all + copy the focused field. The browser takes clipboard
+        ownership asynchronously (slowly under X11/xclip), so poll for the
+        copied text instead of reading once after a fixed delay."""
         self.clear_clipboard()
         self.pyautogui.hotkey(self.modifier, 'a')
         self.pyautogui.hotkey(self.modifier, 'c')
-        time.sleep(0.2)
-        return self.clipboard().replace('\r\n', '\n')
+        deadline = time.time() + timeout
+        value = ''
+        while True:
+            time.sleep(0.1)
+            value = self.clipboard()
+            if value or time.time() >= deadline:
+                return value.replace('\r\n', '\n')
 
 
 class Session:
@@ -225,7 +237,12 @@ class Session:
         gray, scale = self.grab()
         return self.matcher.find(name, gray, scale, region=region)
 
-    def save_screenshot(self, label):
+    def save_screenshot(self, label, fresh=False):
+        if fresh:
+            try:
+                self.grab()
+            except Exception:  # noqa: BLE001 — fall back to the last frame
+                pass
         if self._shot is None:
             try:
                 self.grab()
@@ -359,13 +376,21 @@ def choose_file(desktop, video_path):
 
 
 def fill_verified(session, name, text):
-    session.click(name)
-    for _ in range(2):
+    time.sleep(FIELD_SETTLE)
+    read = ''
+    for _ in range(FIELD_TRIES):
+        # Re-click every try: focus can be lost to Studio's own re-render.
+        session.click(name)
         session.desktop.paste(text)
-        if session.desktop.read_field() == text.replace('\r\n', '\n'):
+        read = session.desktop.read_field()
+        if sv.same_field_text(text, read):
             return
-    shot = session.save_screenshot(f'unverified-{name}')
-    session.fail(f'The browser field {name} does not match the requested metadata (screenshot: {shot})')
+        time.sleep(0.5)
+    # A fresh frame shows what the field holds now, not before the paste.
+    shot = session.save_screenshot(f'unverified-{name}', fresh=True)
+    note = sv.describe_field_difference(text, read)
+    event('warning', message=f'{name} read-back mismatch: {note}')
+    session.fail(f'The browser field {name} does not match the requested metadata ({note}) (screenshot: {shot})')
 
 
 def verify_saved_content(session, payload):
