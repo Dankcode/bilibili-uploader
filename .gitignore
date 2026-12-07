@@ -73,8 +73,6 @@ __pycache__/
 config/gui-references/
 *_token.json
 
-# vercel
-.vercel
 
 # typescript
 *.tsbuildinfo
