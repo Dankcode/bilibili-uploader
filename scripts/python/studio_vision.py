@@ -16,6 +16,7 @@ the same browser is dragged to a 1x external monitor.
 """
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -324,6 +325,30 @@ def clean_tags(value):
         tags.append(tag)
         total += cost
     return tags
+
+
+def _field_lines(value):
+    text = unicodedata.normalize('NFC', str(value or '')).replace('\r\n', '\n').replace('\r', '\n')
+    return [' '.join(line.split()) for line in text.strip().split('\n')]
+
+
+def same_field_text(expected, actual):
+    """True when a Studio text box holds the requested text.
+
+    The title and description boxes are contenteditable: copying out of them
+    trims the ends, turns NBSP/full-width spaces into plain ones, collapses
+    runs of spaces and may add a trailing newline. Those differences are how
+    the browser renders the same value, so only line content is compared."""
+    return _field_lines(expected) == _field_lines(actual)
+
+
+def describe_field_difference(expected, actual):
+    """Short, log-safe note on where a read-back differs (no full text)."""
+    expected, actual = str(expected or ''), str(actual or '')
+    index = next((i for i, (a, b) in enumerate(zip(expected, actual)) if a != b), min(len(expected), len(actual)))
+    near = lambda text: repr(text[max(0, index - 8):index + 8])
+    return (f'expected {len(expected)} chars, read back {len(actual)} chars, first difference at index {index}: '
+            f'expected {near(expected)}, read {near(actual)}')
 
 
 _VIDEO_ID = r'([A-Za-z0-9_-]{11})'
