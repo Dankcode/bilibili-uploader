@@ -4249,3 +4249,13 @@ details.connectionRow:not([open]) .connectionDetails {
 .stepShotsThumb small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
 .stepShotsMissing { padding: var(--sp-3); border: 1px dashed var(--border); border-radius: 3px; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
 .stepShotsMissing code { color: var(--text-faint); overflow-wrap: anywhere; }
+.learnTable { width: 100%; border-collapse: collapse; font-size: 11px; }
+.learnTable th { text-align: left; color: var(--text-faint); font-weight: 500; padding: 4px 8px 4px 0; }
+.learnTable td { padding: 6px 8px 6px 0; border-top: 1px solid var(--border); vertical-align: top; }
+.learnTable td small { display: block; color: var(--text-faint); }
+.learnTemplates { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--sp-3); margin: var(--sp-3) 0 0; padding: 0; list-style: none; }
+.learnTemplates li { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); }
+.learnTemplates img { max-width: 100%; max-height: 80px; object-fit: contain; align-self: flex-start; background: var(--media-bg); }
+.learnTemplates strong { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.learnTemplates small { display: block; color: var(--text-faint); font-size: 10px; }
+.learnTemplates button { align-self: flex-start; }

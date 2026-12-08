@@ -28,6 +28,9 @@ os.environ.update({
     'YOUTUBE_STUDIO_LOCK': str(Path(TMP) / 'studio.lock'),
     'YOUTUBE_STUDIO_TEMPLATE_DIR': str(Path(TMP) / 'templates'),
     'YOUTUBE_STUDIO_ZOOM_SCALES': '1.0',
+    # Learning has its own tests (test_studio_learning.py); keep these screens OCR-free.
+    'YOUTUBE_STUDIO_LEARN': 'off',
+    'YOUTUBE_STUDIO_LEARN_DIR': str(Path(TMP) / 'learning'),
 })
 
 HERE = Path(__file__).resolve().parent.parent
@@ -152,8 +155,9 @@ class FakeStudio:
 
     def screenshot(self):
         self.screens += 1
-        if self.human_after is not None and self.state == 'signed_out' and self.screens >= self.human_after:
+        if self.human_after is not None and self.state in ('signed_out', 'details') and self.screens >= self.human_after:
             self.state = 'dashboard'
+            self.human_after = None  # the person steps in once
         if self.state == 'visibility':
             self.polls_on_visibility += 1
         # Render the page at 2x, then let a 1x display downsample it — the way
@@ -551,6 +555,65 @@ class FlowTests(unittest.TestCase):
         link = uploader.upload(payload(), self.session(fake))
         self.assertEqual(link['videoId'], 'AbCdEfGhIjK')
 
+    def test_leftover_upload_dialog_waits_for_a_person_and_types_nothing(self):
+        fake = FakeStudio(start='details')
+        fake.human_after = 6  # the person closes the old dialog
+        link = uploader.upload(payload(), self.session(fake))
+        self.assertEqual(link['videoId'], 'AbCdEfGhIjK')
+        self.assertEqual(fake.clicked[0], 'dashboard_ready', 'nothing in the old dialog was touched')
+
+    def test_leftover_upload_dialog_nobody_closes_fails_as_not_sent(self):
+        fake = FakeStudio(start='details')
+        with self.assertRaises(uploader.StudioError) as caught:
+            uploader.upload(payload(), self.session(fake))
+        self.assertFalse(caught.exception.sent)
+        self.assertIn('upload dialog open', str(caught.exception))
+
+    def test_leftover_dialog_restarts_the_browser_and_runs_again(self):
+        fake = FakeStudio(start='details')
+        resets = []
+        saved = uploader.reset_browser
+        def fake_reset(session):
+            resets.append(session.stage)
+            fake.state = 'dashboard'  # fresh window, no dialog
+            return True
+        uploader.reset_browser = fake_reset
+        try:
+            link = uploader.upload_with_recovery(payload(), self.session(fake))
+        finally:
+            uploader.reset_browser = saved
+        self.assertEqual(link['videoId'], 'AbCdEfGhIjK')
+        self.assertEqual(resets, ['open_studio'])
+
+    def test_recovery_gives_up_after_one_restart(self):
+        fake = FakeStudio(start='details')
+        saved = uploader.reset_browser
+        calls = []
+        uploader.reset_browser = lambda session: calls.append(1) or True  # screen never changes
+        try:
+            with self.assertRaises(uploader.StudioError) as caught:
+                uploader.upload_with_recovery(payload(), self.session(fake))
+        finally:
+            uploader.reset_browser = saved
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(caught.exception.sent)
+        self.assertIn('after 1 browser restart', str(caught.exception))
+
+    def test_failures_after_the_file_was_sent_are_never_rerun(self):
+        saved = (uploader.reset_browser, uploader.upload)
+        calls = []
+        def sent_failure(payload_, session):
+            raise uploader.StudioError('choose_file', 'Studio did not accept the file', sent=True)
+        uploader.upload = sent_failure
+        uploader.reset_browser = lambda session: calls.append(1) or True
+        try:
+            with self.assertRaises(uploader.StudioError) as caught:
+                uploader.upload_with_recovery(payload(), self.session(FakeStudio()))
+        finally:
+            uploader.reset_browser, uploader.upload = saved
+        self.assertEqual(calls, [])
+        self.assertTrue(caught.exception.sent)
+
     def test_nobody_signing_in_fails_cleanly_as_not_sent(self):
         fake = FakeStudio(start='signed_out')
         with self.assertRaises(uploader.StudioError) as caught:
@@ -637,13 +700,28 @@ class StudioWindowTests(unittest.TestCase):
         uploader.subprocess.run = fake_run
         return uploader.open_in_studio_window(self.desktop())
 
-    def test_raises_the_studio_window_and_loads_the_dashboard(self):
-        self.assertTrue(self.run_with('4194326\n'))
+    def test_opens_the_dashboard_in_a_new_tab_without_typing_into_the_page(self):
+        saved = (uploader.os.readlink, uploader.shutil.which)
+        uploader.os.readlink = lambda path: '/usr/lib/firefox/firefox'
+        uploader.shutil.which = lambda name: f'/usr/bin/{name}'
+        try:
+            self.assertTrue(self.run_with('4194326\n'))
+        finally:
+            uploader.os.readlink, uploader.shutil.which = saved
         runs = [call[1] for call in self.calls if call[0] == 'run']
-        self.assertEqual(runs[1], ('xdotool', 'windowactivate', '--sync', '4194326'))
-        self.assertEqual(runs[3], ('xdotool', 'key', '--clearmodifiers', 'ctrl+l'))
-        self.assertEqual(runs[4], ('xdotool', 'type', '--clearmodifiers', '--delay', '25', uploader.STUDIO_URL))
-        self.assertEqual(runs[5], ('xdotool', 'key', '--clearmodifiers', 'Return'))
+        self.assertIn(('xdotool', 'windowactivate', '--sync', '4194326'), runs)
+        self.assertIn(('/usr/bin/firefox', '--new-tab', uploader.STUDIO_URL), runs)
+        self.assertFalse([args for args in runs if args[:2] in (('xdotool', 'key'), ('xdotool', 'type'))],
+                         'never sends keystrokes: they can land in a Studio form field')
+
+    def test_unknown_browser_falls_back_instead_of_typing(self):
+        saved = uploader.os.readlink
+        uploader.os.readlink = lambda path: '/usr/bin/some-browser'
+        try:
+            self.assertFalse(self.run_with('4194326\n'))
+        finally:
+            uploader.os.readlink = saved
+        self.assertFalse([call for call in self.calls if call[0] == 'run' and call[1][:2] in (('xdotool', 'key'), ('xdotool', 'type'))])
 
     def test_window_title_pattern_matches_firefox_studio_but_not_a_chrome_url_tab(self):
         import re

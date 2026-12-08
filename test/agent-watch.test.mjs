@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildPrompt, fallbackBackoff, newFailures, parseUsageLimit, tick } from '../scripts/agent/watch_failed_jobs.mjs';
+import { buildPrompt, failureSignature, fallbackBackoff, localRule, newFailures, parseUsageLimit, parseVerdict, tick } from '../scripts/agent/watch_failed_jobs.mjs';
 
 // Built in local time so clock-time parsing is checked the same way in any time zone.
 const now = new Date(2026, 11, 8, 10, 0, 0);
@@ -40,9 +40,31 @@ test('a job is new until the agent has seen this exact failure', () => {
   assert.deepEqual(newFailures([{ id: 3, status: 'failed', updatedAt: 'c', fixableBy: 'owner' }], {}), []);
 });
 
-test('the prompt names the job, the tools, and the owner-only cases', () => {
-  const prompt = buildPrompt({ id: 22, sourceId: 'bilibili', sourceInput: 'https://b23.tv/x', currentStep: 'uploader:youtube', updatedAt: 't', error: 'Upload attempt #31 was sent', consoleUrl: '/videos/v1' }, 'http://127.0.0.1:4455');
-  for (const part of ['Job 22', 'get_job', 'retry_job once', 'NEEDS OWNER', 'http://127.0.0.1:4455/videos/v1']) assert.ok(prompt.includes(part), part);
+test('the prompt is self-contained: job, log, screenshot, classes, and no tool calls needed', () => {
+  const job = { id: 22, sourceId: 'bilibili', sourceInput: 'https://b23.tv/x', currentStep: 'uploader:youtube', updatedAt: 't', error: 'YouTube Studio (open_studio): "dashboard_ready" was not found (screenshot: video-work/studio-runs/1/missing-dashboard_ready.png)', consoleUrl: '/videos/v1' };
+  const prompt = buildPrompt(job, 'http://127.0.0.1:4455', { jobs: [job, { id: 23 }], logTail: 'Step started' });
+  for (const part of ['Job 22', '22, 23', 'NO tool calls', 'Step started', 'missing-dashboard_ready.png', 'NEEDS OWNER', 'FIX:', 'http://127.0.0.1:4455/videos/v1']) assert.ok(prompt.includes(part), part);
+});
+
+test('a failure signature ignores paths, numbers and ids but keeps the screen name', () => {
+  const a = failureSignature({ currentStep: 'uploader:youtube', error: 'YouTube Studio (open_studio): "dashboard_ready" was not found on screen within 150 s (screenshot: video-work/studio-runs/20261208-161345/missing-dashboard_ready.png)' });
+  const b = failureSignature({ currentStep: 'uploader:youtube', error: 'YouTube Studio (open_studio): "dashboard_ready" was not found on screen within 90 s (screenshot: video-work/studio-runs/20261209-090000/missing-dashboard_ready.png)' });
+  const c = failureSignature({ currentStep: 'uploader:youtube', error: 'YouTube Studio (open_upload_dialog): "upload_videos_item" was not found on screen within 45 s' });
+  assert.equal(a, b);
+  assert.notEqual(a, c);
+  assert.ok(a.includes('dashboard_ready'));
+});
+
+test('local rules: pre-send Studio screen failures and network errors, but not after a browser restart', () => {
+  assert.equal(localRule({ error: 'YouTube Studio (open_upload_dialog): "upload_videos_item" was not found on screen within 45 s' })?.id, 'studio-screen');
+  assert.equal(localRule({ error: 'YouTube Studio (open_studio): x (after 1 browser restart)' }), null);
+  assert.equal(localRule({ error: 'YouTube Studio (details): The browser field does not match' }), null);
+  assert.equal(localRule({ error: 'fetch failed: ECONNRESET' })?.id, 'network');
+});
+
+test('reads the verdict lines', () => {
+  assert.deepEqual(parseVerdict('blah\nCLASS: code bug\nCAUSE: c\nFIX: f\nOWNER: o'), { class: 'CODE BUG', cause: 'c', fix: 'f', owner: 'o' });
+  assert.equal(parseVerdict('no answer'), null);
 });
 
 function fakeAgent(directory, output, code = 0) {
@@ -81,4 +103,61 @@ test('an answer that mentions a rate limit is a finished answer, not a usage sto
   const env = { VIDEO_WATCH_STATE_DIR: directory, VIDEO_WATCH_AGENT_CMD: fakeAgent(directory, 'CLASS: TRANSIENT\nACTION: retried\nCAUSE: YouTube returned 429 rate limit\nOWNER: nothing\n') };
   const result = await withApi([{ id: 8, status: 'failed', updatedAt: 'u', currentStep: 's', error: '' }], () => tick({ env, log: () => {} }));
   assert.equal(result.handled, 1);
+});
+
+function countingAgent(directory, output) {
+  const script = path.join(directory, 'agent.mjs');
+  const counter = path.join(directory, 'calls.txt');
+  fs.writeFileSync(script, `require('fs').appendFileSync(${JSON.stringify(counter)}, 'x'); process.stdout.write(${JSON.stringify(output)});`.replace("require('fs')", "(await import('node:fs')).default"));
+  return { cmd: JSON.stringify([process.execPath, script, '{prompt}']), calls: () => { try { return fs.readFileSync(counter, 'utf8').length; } catch { return 0; } } };
+}
+
+async function withServer(items, run) {
+  const realFetch = globalThis.fetch;
+  const retries = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    if (href.includes('/retry-job')) { retries.push(JSON.parse(options.body).jobId); return Response.json({ id: 1, status: 'queued' }); }
+    if (href.includes('/resource')) return Response.json({ log: 'uploader:youtube\nStep started\nfailed here' });
+    return Response.json({ items, nextCursor: null });
+  };
+  try { return { result: await run(), retries }; } finally { globalThis.fetch = realFetch; }
+}
+
+const studioError = (seconds) => `YouTube Studio (open_studio): "dashboard_ready" was not found on screen within ${seconds} s (after 1 browser restart)`;
+
+test('the same failure on several jobs costs one agent call, and the watcher retries them itself', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-watch-'));
+  const agent = countingAgent(directory, 'CLASS: TRANSIENT\nCAUSE: dashboard slow\nFIX: none\nOWNER: nothing\n');
+  const env = { VIDEO_WATCH_STATE_DIR: directory, VIDEO_WATCH_AGENT_CMD: agent.cmd };
+  const items = [1, 2, 3].map((id) => ({ id, status: 'failed', updatedAt: `u${id}`, currentStep: 'uploader:youtube', error: studioError(150 + id) }));
+  const { result, retries } = await withServer(items, () => tick({ env, log: () => {} }));
+  assert.equal(agent.calls(), 1);
+  assert.equal(result.handled, 3);
+  assert.deepEqual(retries, [1, 2, 3]);
+});
+
+test('a remembered verdict answers the same failure later without an agent call', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-watch-'));
+  const agent = countingAgent(directory, 'CLASS: CODE BUG\nCAUSE: template outdated\nFIX: recapture dashboard_ready\nOWNER: Recalibrate\n');
+  const env = { VIDEO_WATCH_STATE_DIR: directory, VIDEO_WATCH_AGENT_CMD: agent.cmd };
+  await withServer([{ id: 1, status: 'failed', updatedAt: 'a', currentStep: 'uploader:youtube', error: studioError(150) }], () => tick({ env, log: () => {} }));
+  const { result, retries } = await withServer([{ id: 2, status: 'failed', updatedAt: 'b', currentStep: 'uploader:youtube', error: studioError(90) }], () => tick({ env, log: () => {} }));
+  assert.equal(agent.calls(), 1);
+  assert.equal(result.handled, 1);
+  assert.deepEqual(retries, []);
+  assert.match(result.state.handled[2].source, /remembered verdict/);
+});
+
+test('rule-matched failures are retried with no agent call, once; a repeat goes to the agent', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-watch-'));
+  const agent = countingAgent(directory, 'CLASS: NEEDS OWNER\nCAUSE: dialog\nFIX: none\nOWNER: close it\n');
+  const env = { VIDEO_WATCH_STATE_DIR: directory, VIDEO_WATCH_AGENT_CMD: agent.cmd };
+  const error = 'YouTube Studio (open_upload_dialog): "upload_videos_item" was not found on screen within 45 s';
+  const first = await withServer([{ id: 5, status: 'failed', updatedAt: 'a', currentStep: 'uploader:youtube', error }], () => tick({ env, log: () => {} }));
+  assert.equal(agent.calls(), 0);
+  assert.deepEqual(first.retries, [5]);
+  const second = await withServer([{ id: 5, status: 'failed', updatedAt: 'b', currentStep: 'uploader:youtube', error }], () => tick({ env, log: () => {} }));
+  assert.equal(agent.calls(), 1);
+  assert.deepEqual(second.retries, []);
 });

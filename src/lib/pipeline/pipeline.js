@@ -688,6 +688,7 @@ async function runStep(job, step, currentFilePath, currentMeta) {
       });
       appendStepLog(step.id, `Screenshot saved (${shot.label || 'screen'} at ${shot.stage || 'unknown step'}): ${shot.path}`);
     };
+    uploadMeta.onStudioNote = (text) => appendStepLog(step.id, String(text));
     // RELEASE LAYER: budget reservation + upload receipt handshake. A spent
     // budget throws a DeferredError (handled in runNextQueuedJob); an earlier
     // unconfirmed attempt is reconciled instead of uploaded twice.

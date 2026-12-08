@@ -157,6 +157,12 @@ export async function upload(filePath, meta = {}, onProgress = () => {}) {
     onStudioEvent: (studioEvent) => {
       if (studioEvent?.type === 'needs_human') {
         onProgress(Math.max(10, Number(studioEvent.percent) || 12), 'Needs you: finish signing in or verifying in the browser on the upload machine');
+      } else if (studioEvent?.type === 'situation' || studioEvent?.type === 'learned') {
+        if (studioEvent.type === 'situation') onProgress(10, studioEvent.note || 'Fixing an unexpected screen');
+        try { meta.onStudioNote?.(`${studioEvent.type === 'learned' ? 'Learned' : 'Screen check'} at ${studioEvent.stage}: ${studioEvent.note || studioEvent.situation || ''}${studioEvent.fix ? ` → ${studioEvent.fix.replace(/_/g, ' ')}` : ''}`); } catch { /* log only */ }
+      } else if (studioEvent?.type === 'recovery') {
+        onProgress(10, studioEvent.note || 'Recovering: restarting the browser');
+        try { meta.onStudioNote?.(`Recovery at ${studioEvent.stage}: ${studioEvent.note || studioEvent.action}`); } catch { /* log only */ }
       } else if (studioEvent?.type === 'screenshot' && studioEvent.path) {
         try { meta.onStudioScreenshot?.(studioEvent); } catch { /* evidence only; never fail the upload */ }
       } else if (studioEvent?.type === 'progress') {

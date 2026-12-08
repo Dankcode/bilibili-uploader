@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { openScreenshot, screenshotSrc } from '../lib/text/screenshotLinks.js';
+import StudioLearning from './StudioLearning';
 import styles from '../app/page.module.css';
 
 const OUTCOME = {
@@ -126,6 +127,8 @@ export default function StudioRuns({ focusRun = '', refreshKey = 0 }) {
       </div>
       <button type="button" className={styles.toolbarButton} onClick={load} disabled={loading}><RefreshCw size={13} />{loading ? 'Loading…' : 'Refresh'}</button>
     </header>
+
+    <StudioLearning refreshKey={refreshKey} />
 
     {error ? <div className={styles.inlineError} role="alert">{error}</div> : null}
     {notice ? <div className={styles.inlineNotice}>{notice}</div> : null}

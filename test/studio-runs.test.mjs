@@ -79,3 +79,24 @@ test('keeps the newest run while an upload holds the Studio lock', () => {
 test('strips a screenshot note that a 280-character headline cut short', () => {
   assert.equal(withoutScreenshotNote('Upload failed (screenshot: video-work/studio-ru…'), 'Upload failed');
 });
+
+test('what the uploader learned can be listed and forgotten, and only its own images are served', async () => {
+  const { forgetLearning, getLearning, learnedTemplateFile } = await import('../src/lib/studio/learning.js');
+  const dir = path.join(work, 'learning');
+  process.env.YOUTUBE_STUDIO_LEARN_DIR = dir;
+  fs.mkdirSync(path.join(dir, 'templates'), { recursive: true });
+  const image = path.join(dir, 'templates', 'next_button-1.png');
+  fs.writeFileSync(image, 'png');
+  fs.writeFileSync(path.join(dir, 'learned.json'), JSON.stringify({
+    templates: { next_button: { file: image, count: 2 }, create_button: { file: path.join(work, 'secret.png') } },
+    situations: { leave_page_prompt: { description: 'a "Leave page?" prompt', fix: 'restart_browser', seen: 3, fixed: 2, unfixed: 0 } },
+    history: [],
+  }));
+  assert.equal(learnedTemplateFile('next_button'), fs.realpathSync(image));
+  assert.equal(learnedTemplateFile('create_button'), '', 'files outside the learn folder are not served');
+  assert.equal(getLearning().situations[0].fixed, 2);
+  const after = forgetLearning({ template: 'next_button', situation: 'leave_page_prompt' });
+  assert.deepEqual(after.forgotten, ['template next_button', 'situation leave_page_prompt']);
+  assert.equal(fs.existsSync(image), false);
+  delete process.env.YOUTUBE_STUDIO_LEARN_DIR;
+});

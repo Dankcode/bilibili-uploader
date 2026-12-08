@@ -58,6 +58,25 @@ The server enforces these limits, whatever the prompt says:
    sudo systemctl enable --now video-ops-agent-watch.timer
    ```
 
+## Keeping provider calls down
+
+The watcher decides cheapest first and only calls Hermes for a failure it
+has not seen before:
+
+1. **Rules, 0 calls.** Network/timeout errors, and Studio screens that were not
+   ready before the file was chosen, are retried by the watcher over HTTP.
+2. **Remembered verdicts, 0 calls.** A failure is reduced to a signature (step +
+   error without paths, numbers or ids). Hermes's verdict for a signature is
+   reused for `VIDEO_WATCH_VERDICT_TTL_HOURS` (default 168).
+3. **Hermes, 1 call per new signature.** Every job failing that way goes in one
+   self-contained prompt (error, step log tail, screenshot paths, what was
+   tried). Hermes answers `CLASS / CAUSE / FIX / OWNER` with no tool calls;
+   the watcher does the retry.
+
+A job is retried by the watcher at most `VIDEO_WATCH_MAX_AUTO_RETRIES` times
+(default 1); a repeat goes to Hermes. `--status` shows calls made and
+avoided; `--forget-verdicts` clears the memory after a fix ships.
+
 ## Day to day
 
 - `node scripts/agent/watch_failed_jobs.mjs --status` shows which jobs were handled and whether the watcher is waiting for usage to reset.

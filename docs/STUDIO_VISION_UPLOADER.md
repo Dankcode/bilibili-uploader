@@ -185,6 +185,52 @@ Match cost measured on a 1280×900 screen: ~26 ms per template, ~0.6 s for all
 24. A Retina screenshot is ~4× the pixels, so budget ~0.1 s per template
 there; each poll matches the gates plus the control it is waiting for.
 
+## Recovering by itself
+
+When a run stops on an unexpected screen **before the file is chosen**
+(`open_studio`, `open_upload_dialog`, `choose_file`), or finds an upload
+dialog left open by an earlier run, the helper closes the browser that shows
+Studio (SIGTERM, so no "Leave page?" prompts), opens a fresh window on
+`YOUTUBE_STUDIO_URL`, and runs again from the dashboard. Once per run by
+default. Anything after the file was sent is never repeated.
+
+- `YOUTUBE_STUDIO_BROWSER_RESET=off` turns this off (the run then waits for a person).
+- `YOUTUBE_STUDIO_MAX_BROWSER_RESETS` (default 1).
+- `YOUTUBE_STUDIO_BROWSER_LAUNCH`: JSON array with `{url}`, to start the
+  browser outside the worker. Needed under systemd: the worker unit uses
+  `KillMode=control-group`, so a browser it starts directly is stopped when
+  the worker restarts.
+- The worker's user must be allowed to signal the browser (same user).
+  Otherwise the restart is skipped and the failure goes to the watcher.
+
+## Learning from mistakes
+
+`scripts/python/studio_learning.py`. When a control is not found in time, the
+helper reads the screen with OCR (tesseract on Linux: `sudo apt install
+tesseract-ocr`; Apple Vision on macOS) and:
+
+1. **Names the situation** from the text: a browser popup (e.g. Firefox's
+   "Try private translations"), another site in front (address bar is not
+   Studio), a "Leave page?" prompt, an upload dialog left open, a sign-in or
+   verification page, the daily limit, an error or offline page.
+2. **Applies its fix** with pyautogui: clicks the popup's own Cancel / Not now
+   (found by OCR, as a whole button, nearest the popup text), opens Studio in
+   a new tab, restarts the browser (before the file is sent only), waits for
+   a person, or defers.
+3. **Re-learns a control** when nothing else is wrong: finds its label by OCR
+   (e.g. "Next", "Upload videos"), crops the button at those coordinates,
+   keeps it only if it matches there and nowhere else, and clicks it. Labels
+   that appear twice are never guessed. Completion markers, the channel badge,
+   gates and text fields are never re-learned.
+4. **Remembers** in `video-work/studio-learning/learned.json` (override with
+   `YOUTUBE_STUDIO_LEARN_DIR`). Learned buttons are overlaid on the calibrated
+   set on every run. A situation whose fix worked is fixed straight away next
+   time, at the start of the run; a fix that fails twice more often than it
+   works stops being applied and the run asks for a person.
+
+See and undo it in System tools ▸ Run screenshots ▸ *What the uploader
+learned*. `YOUTUBE_STUDIO_LEARN=off` turns it off.
+
 ## Screenshots in the app
 
 Every screenshot the helper saves (`missing-*`, `needs-human-*`,

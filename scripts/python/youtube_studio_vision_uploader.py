@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import studio_vision as sv  # noqa: E402
+import studio_learning as sl  # noqa: E402
 
 MANIFEST_PATH = HERE / 'studio_templates.manifest.json'
 TEMPLATE_DIR = Path(os.getenv('YOUTUBE_STUDIO_TEMPLATE_DIR', 'config/studio_templates/default'))
@@ -77,8 +79,9 @@ def event(kind, **fields):
 
 
 class StudioError(Exception):
-    def __init__(self, stage, message, sent=False, code=EXIT_FAILED, deferrable=False):
+    def __init__(self, stage, message, sent=False, code=EXIT_FAILED, deferrable=False, situation=None):
         super().__init__(message)
+        self.situation = situation
         self.stage = stage
         self.sent = sent
         self.code = code
@@ -225,6 +228,11 @@ class Session:
         self._shot = None
         self._scale = 1.0
         self.last_screenshot = ''
+        # main() turns this on: a screen-state failure before the file is sent
+        # then restarts the browser and runs again instead of waiting.
+        self.allow_reset = False
+        self.store = sl.LearningStore() if sl.LEARN_ENABLED else None
+        self.pending_situation = None
 
     # ---- screen
 
@@ -258,8 +266,91 @@ class Session:
         event('screenshot', stage=self.stage, label=label, path=str(path), run=self.run_dir.name)
         return str(path)
 
-    def fail(self, message, code=EXIT_FAILED, deferrable=False):
-        raise StudioError(self.stage, message, sent=self.sent, code=code, deferrable=deferrable)
+    def fail(self, message, code=EXIT_FAILED, deferrable=False, situation=None):
+        raise StudioError(self.stage, message, sent=self.sent, code=code, deferrable=deferrable, situation=situation)
+
+    # ---- self-learning (studio_learning.py)
+
+    def read_screen(self):
+        """OCR of a fresh screenshot, or None when learning is off or no OCR engine."""
+        if not self.store or not sl.ocr_available():
+            return None
+        self.grab()
+        return sl.read_screen(self._shot)
+
+    def recover(self, name, proactive=False):
+        """Something expected is not on screen. Read the screen, name the
+        situation, apply its fix (or re-learn the control from its label) and
+        return the match. Remembers what happened. With proactive=True, only
+        fixes that are always safe or have worked before are applied, and no
+        control is re-learned (the page may still be loading)."""
+        for _round in range(3):
+            lines = self.read_screen()
+            if lines is None:
+                return None
+            page_top = int(self._shot.shape[0] * sl.PAGE_TOP)
+            situation = sl.classify(lines, page_top)
+            if situation:
+                self.store.seen(situation, self.stage, name)
+                shot = self.save_screenshot(f'situation-{situation["id"]}')
+                event('situation', stage=self.stage, situation=situation['id'], fix=situation['fix'],
+                      note=f'Screen shows {situation["description"]}', screenshot=shot)
+                if self.store.gave_up(situation['id']):
+                    self.fail(f'Screen shows {situation["description"]}; the usual fix has not worked lately, so a person '
+                              f'needs to look (screenshot: {shot})', situation=situation['id'])
+                fix = situation['fix']
+                if fix == 'dismiss_popup':
+                    box = sl.dismiss_target(lines, situation)
+                    if not box:
+                        return None
+                    self.click_box(box)
+                elif fix == 'open_studio_tab':
+                    if not open_studio_tab():
+                        return None
+                    time.sleep(3)
+                elif fix == 'restart_browser':
+                    if self.sent or not self.allow_reset or (proactive and self.store.trusted_fix(situation['id']) != fix and situation['id'] not in ('leave_page_prompt', 'upload_dialog_open')):
+                        return None
+                    self.pending_situation = situation['id']
+                    self.fail(f'Screen shows {situation["description"]} (screenshot: {shot})', situation=situation['id'])
+                elif fix == 'wait_for_human':
+                    return self.wait_for_human(situation['id'], name,
+                                               message=f'The screen shows {situation["description"]}. Deal with it in the browser; the upload continues by itself.')
+                elif fix == 'defer':
+                    self.fail(f'Screen shows {situation["description"]}', code=EXIT_STOPPED, deferrable=not self.sent,
+                              situation=situation['id'])
+                match = self.find_settled(name, wait=10)
+                self.store.outcome(situation['id'], bool(match) or name is None)
+                if match:
+                    event('learned', stage=self.stage, note=f'Fixed {situation["description"]} by {fix.replace("_", " ")}')
+                    return match
+                continue  # another situation may be underneath
+            if proactive:
+                return None
+            match, detail = sl.learn_template(name, self._shot, self.matcher, self.desktop.logical_size(), self.store, lines=lines)
+            if match:
+                event('learned', stage=self.stage, template=name,
+                      note=f'"{name}" looked different; {detail}. Saved for next time.')
+            else:
+                self.store.note('learn_failed', template=name, stage=self.stage, reason=detail)
+            return match
+        return None
+
+    def find_settled(self, name, wait=10):
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            match = self.find(name) if name else None
+            if match:
+                return match
+            time.sleep(POLL * 2)
+        return None
+
+    def click_box(self, box):
+        """Click the centre of a box given in physical screenshot pixels."""
+        scale = self._scale or 1.0
+        x = int(round((box[0] + box[2] / 2) / scale))
+        y = int(round((box[1] + box[3] / 2) / scale))
+        self.desktop.click(x, y)
 
     # ---- gates
 
@@ -271,10 +362,10 @@ class Session:
             self.fail('YouTube Studio reports the daily upload limit is reached', code=EXIT_STOPPED, deferrable=True)
         return None
 
-    def wait_for_human(self, gate, target):
+    def wait_for_human(self, gate, target, message=None):
         self.save_screenshot(f'needs-human-{self.stage}')
         event('needs_human', stage=self.stage, gate=gate,
-              message='Finish signing in or verifying in the browser window. The upload continues by itself afterwards.')
+              message=message or 'Finish signing in or verifying in the browser window. The upload continues by itself afterwards.')
         deadline = time.time() + HUMAN_WAIT
         while time.time() < deadline:
             time.sleep(min(2.0, POLL * 5))
@@ -302,6 +393,9 @@ class Session:
             if match:
                 return match
             if time.time() >= deadline:
+                recovered = self.recover(name)
+                if recovered:
+                    return recovered
                 if not required:
                     return None
                 shot = self.save_screenshot(f'missing-{name}')
@@ -330,6 +424,9 @@ class Session:
                 if match:
                     return match
             if time.time() >= deadline:
+                recovered = self.recover(candidates[0])
+                if recovered:
+                    return recovered
                 shot = self.save_screenshot(f'missing-{candidates[0]}')
                 self.fail(f'None of {", ".join(candidates)} appeared within {int(timeout)} s (screenshot: {shot})')
             time.sleep(POLL)
@@ -422,12 +519,41 @@ STUDIO_WINDOW_NAME = os.getenv('YOUTUBE_STUDIO_WINDOW_NAME', 'YouTube( Creator)?
 DASHBOARD_WAIT = float(os.getenv('YOUTUBE_STUDIO_DASHBOARD_WAIT_SECONDS', '150'))
 
 
+# Browsers whose command line hands a URL to the already-running, signed-in
+# instance instead of starting a new profile.
+BROWSER_COMMANDS = (
+    ('firefox', ('firefox',), ('--new-tab',)),
+    ('chrom', ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'), ()),
+)
+
+
+def studio_browser_command(window):
+    """The command that opens STUDIO_URL in the browser owning `window`, or None."""
+    pid = subprocess.run(['xdotool', 'getwindowpid', window], capture_output=True, text=True, timeout=10).stdout.strip()
+    try:
+        exe = os.path.basename(os.readlink(f'/proc/{int(pid)}/exe')).lower()
+    except (OSError, ValueError):
+        return None
+    for marker, names, flags in BROWSER_COMMANDS:
+        if marker in exe:
+            for name in names:
+                path = shutil.which(name)
+                if path:
+                    return [path, *flags, STUDIO_URL]
+    return None
+
+
 def open_in_studio_window(desktop, settle=1.0):
-    """Linux/X11: raise the window already showing YouTube Studio and load the
-    dashboard in it. Keys go through xdotool with real pauses (a loaded machine
-    can lag behind fast hotkeys, so Ctrl+L must land before the URL is typed).
-    Returns False when there is no such window or no xdotool, so the caller can
-    fall back to the default browser."""
+    """Linux/X11: raise the window already showing YouTube Studio and open the
+    dashboard in a new tab of that same (signed-in) browser.
+
+    It never types into the browser. An earlier version pressed Ctrl+L and
+    typed the URL; when Ctrl+L did not land in the address bar (a dialog had
+    focus) the URL went into whatever field was focused, e.g. the Title of a
+    half-finished upload, and Return then raised a "Leave page?" prompt that
+    hid the dashboard. Returns False when there is no such window, no
+    xdotool or no known browser, so the caller can fall back to the default
+    browser."""
     if not sys.platform.startswith('linux') or not shutil.which('xdotool'):
         return False
     try:
@@ -436,20 +562,156 @@ def open_in_studio_window(desktop, settle=1.0):
         if not ids:
             return False
         window = ids[-1]
-        steps = [
-            ['xdotool', 'windowactivate', '--sync', window],
-            ['xdotool', 'key', '--clearmodifiers', 'Escape'],
-            ['xdotool', 'key', '--clearmodifiers', 'ctrl+l'],
-            ['xdotool', 'type', '--clearmodifiers', '--delay', '25', STUDIO_URL],
-            ['xdotool', 'key', '--clearmodifiers', 'Return'],
-        ]
-        for args in steps:
-            subprocess.run(args, capture_output=True, timeout=30)
-            time.sleep(settle)
-        event('progress', stage='open_studio', percent=6, note='Loaded the Studio dashboard in the signed-in browser window')
+        command = studio_browser_command(window)
+        if not command:
+            return False
+        subprocess.run(['xdotool', 'windowactivate', '--sync', window], capture_output=True, timeout=30)
+        subprocess.run(command, capture_output=True, timeout=30)
+        time.sleep(settle)
+        event('progress', stage='open_studio', percent=6, note='Opened the Studio dashboard in the signed-in browser window')
         return True
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+# Templates that are only on screen while an upload dialog is open.
+UPLOAD_DIALOG_MARKERS = ('details_title_field', 'next_button', 'visibility_step_marker', 'upload_complete_marker')
+
+
+def upload_dialog_open(session):
+    gray, scale = session.grab()
+    return next((name for name in UPLOAD_DIALOG_MARKERS
+                 if session.matcher.has(name) and session.matcher.find(name, gray, scale)), None)
+
+
+BROWSER_RESET = os.getenv('YOUTUBE_STUDIO_BROWSER_RESET', 'restart').strip().lower()
+MAX_BROWSER_RESETS = int(os.getenv('YOUTUBE_STUDIO_MAX_BROWSER_RESETS', '1'))
+# Failures that only mean "the screen is not in the state we expected" and
+# happen before the file is chosen, so running again cannot post twice.
+RECOVERABLE_STAGES = {'open_studio', 'open_upload_dialog', 'choose_file'}
+BROWSER_EXECUTABLES = {'firefox': ('firefox',), 'chrom': ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser')}
+
+
+def _browser_window():
+    """(window id, pid, launch path) of the browser showing Studio, else of any Firefox/Chrome window."""
+    for args in (['--name', STUDIO_WINDOW_NAME], ['--class', 'firefox|chrom']):
+        ids = subprocess.run(['xdotool', 'search', '--onlyvisible', *args], capture_output=True, text=True, timeout=10).stdout.split()
+        for window in reversed(ids):
+            pid = subprocess.run(['xdotool', 'getwindowpid', window], capture_output=True, text=True, timeout=10).stdout.strip()
+            try:
+                exe = os.path.basename(os.readlink(f'/proc/{int(pid)}/exe')).lower()
+            except (OSError, ValueError):
+                continue
+            for marker, names in BROWSER_EXECUTABLES.items():
+                path = next((shutil.which(name) for name in names if shutil.which(name)), None)
+                if marker in exe and path:
+                    return window, int(pid), path
+    return None
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def reset_browser(session):
+    """Close the browser that shows Studio (every tab, so no stale dialog or
+    "Leave page?" prompt survives) and open a fresh window on STUDIO_URL.
+
+    SIGTERM lets the browser shut down normally, which skips the per-tab
+    leave-page prompts. Set YOUTUBE_STUDIO_BROWSER_RESET=off to never do this,
+    and YOUTUBE_STUDIO_BROWSER_LAUNCH to a JSON array (with "{url}") when the
+    browser has to start outside this process, e.g. through systemd-run."""
+    if BROWSER_RESET == 'off' or not sys.platform.startswith('linux') or not shutil.which('xdotool'):
+        return False
+    try:
+        found = _browser_window()
+        if not found:
+            return False
+        _window, pid, browser = found
+        event('recovery', stage=session.stage, action='restart_browser',
+              note='Closing the Studio browser window and its tabs, then reopening the dashboard')
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.time() + 30
+        while _pid_alive(pid) and time.time() < deadline:
+            time.sleep(0.5)
+        if _pid_alive(pid):
+            os.kill(pid, signal.SIGKILL)
+            time.sleep(2)
+        launch = os.getenv('YOUTUBE_STUDIO_BROWSER_LAUNCH', '')
+        argv = [part.replace('{url}', STUDIO_URL) for part in json.loads(launch)] if launch else [browser, STUDIO_URL]
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         close_fds=True, start_new_session=True)
+        time.sleep(5)
+        return True
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        event('warning', message=f'Could not restart the browser: {error}')
+        return False
+
+
+def open_studio_tab():
+    """Open STUDIO_URL in a new tab of the browser on screen (Linux/X11), or
+    the default browser. Never types into the page."""
+    try:
+        found = _browser_window() if sys.platform.startswith('linux') and shutil.which('xdotool') else None
+        if found:
+            window, _pid, browser = found
+            subprocess.run(['xdotool', 'windowactivate', '--sync', window], capture_output=True, timeout=30)
+            flags = ['--new-tab'] if 'firefox' in os.path.basename(browser) else []
+            subprocess.run([browser, *flags, STUDIO_URL], capture_output=True, timeout=30)
+            return True
+        return webbrowser.open(STUDIO_URL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def upload_with_recovery(payload, session):
+    """upload(), and when it stops on an unexpected screen before the file was
+    sent, restart the browser and run again from the dashboard: the point it
+    got stuck. Anything after the file was sent is never repeated."""
+    resets = 0
+    while True:
+        session.allow_reset = resets < MAX_BROWSER_RESETS and BROWSER_RESET != 'off'
+        try:
+            result = upload(payload, session)
+            if session.pending_situation and session.store:
+                session.store.outcome(session.pending_situation, True)
+                event('learned', stage='done', note=f'Restarting the browser fixed {session.pending_situation.replace("_", " ")}; it will be applied at once next time')
+            return result
+        except StudioError as error:
+            if resets and session.pending_situation and session.store:
+                session.store.outcome(session.pending_situation, False)
+                session.pending_situation = None
+            recoverable = (not error.sent and not error.deferrable and error.code == EXIT_FAILED
+                           and (error.stage in RECOVERABLE_STAGES or bool(error.situation)))
+            if not (recoverable and session.allow_reset and reset_browser(session)):
+                if resets:
+                    raise StudioError(error.stage, f'{error} (after {resets} browser restart{"s" if resets > 1 else ""})',
+                                      sent=error.sent, code=error.code, deferrable=error.deferrable) from error
+                raise
+            resets += 1
+            event('progress', stage=error.stage, percent=5,
+                  note=f'Recovered from "{error.stage}" by restarting the browser; running again')
+            session.stage = 'start'
+
+
+def wait_for_dialog_closed(session):
+    session.save_screenshot('needs-human-upload-dialog-open')
+    event('needs_human', stage=session.stage, gate='upload_dialog_open',
+          message='A YouTube Studio upload dialog from an earlier run is still open. Check that video\'s title and '
+                  'details, save or close the dialog, and leave the Channel dashboard showing. The upload continues by itself afterwards.')
+    deadline = time.time() + HUMAN_WAIT
+    while time.time() < deadline:
+        time.sleep(min(2.0, POLL * 5))
+        if not upload_dialog_open(session):
+            event('progress', stage=session.stage, note='Resumed after the old upload dialog was closed')
+            return
+    session.fail(f'Nobody closed the upload dialog open in Studio within {int(HUMAN_WAIT)} s')
 
 
 def upload(payload, session):
@@ -470,6 +732,18 @@ def upload(payload, session):
 
     session.stage = 'open_studio'
     event('progress', stage=session.stage, percent=5, note='Opening YouTube Studio')
+    if upload_dialog_open(session):
+        # An upload dialog from an earlier run is still open, over a video that
+        # is already on YouTube. The dashboard logo can still match, dimmed,
+        # behind it, so check for the dialog first.
+        if session.allow_reset:
+            shot = session.save_screenshot('upload-dialog-open')
+            session.fail(f'An upload dialog from an earlier run was open in Studio (screenshot: {shot})')
+        wait_for_dialog_closed(session)
+    if not session.find('dashboard_ready'):
+        # Known situations (a popup, another site in front, a leftover dialog)
+        # are fixed now instead of after the full timeout.
+        session.recover('dashboard_ready', proactive=True)
     if not session.find('dashboard_ready'):
         # Prefer the browser that is already signed in and calibrated (the
         # window showing YouTube Studio) over the system default browser,
@@ -767,9 +1041,11 @@ def main():
                               + '. Run: python3 scripts/python/youtube_studio_vision_uploader.py --calibrate', code=EXIT_BAD_INPUT)
         acquire_lock()
         try:
+            if sl.LEARN_ENABLED:
+                calibration = sl.LearningStore().overlay(calibration)
             matcher = sv.TemplateMatcher(TEMPLATE_DIR, calibration, extra_scales=ZOOM_SCALES)
             session = Session(Desktop(), matcher, run_dir)
-            link = upload(payload, session)
+            link = upload_with_recovery(payload, session)
         finally:
             release_lock()
         emit('STUDIO_RESULT', {'ok': True, **link})
