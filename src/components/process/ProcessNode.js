@@ -1,6 +1,6 @@
 'use client';
 
-import { errorHeadline } from './stepInfo';
+import { screenshotHeadline } from '../../lib/text/screenshotLinks.js';
 import styles from '../../app/page.module.css';
 
 const ROLE = { source: 'SOURCE', processor: 'PROCESS', uploader: 'UPLOAD', gate: 'REVIEW' };
@@ -29,7 +29,8 @@ export default function ProcessNode({ node, index, total, selected, onSelect }) 
       <strong>{node.label}</strong>
       <span className={styles.processNodeState}><i>{GLYPH[node.status] || '·'}</i>{node.status}{duration(node) ? ` · ${duration(node)}` : ''}{node.attempt > 1 ? ` · try ${node.attempt}` : ''}</span>
       {node.status === 'running' && node.progressNote ? <span className={styles.processNodeNote} title={node.progressNote}>{node.progressNote}</span> : null}
-      {node.status === 'failed' && node.error ? <span className={styles.processNodeError}>{errorHeadline(node.error)}</span> : null}
+      {node.status === 'failed' && node.error ? <span className={styles.processNodeError}>{screenshotHeadline(node.error)}</span> : null}
+      {node.screenshots?.length ? <span className={styles.processNodeShots}>📷 {node.screenshots.length} screenshot{node.screenshots.length === 1 ? '' : 's'} — open step to view</span> : null}
       {node.status === 'running' ? <span className={styles.processNodeProgress} role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct}><i style={{ width: `${pct}%` }} /></span> : null}
     </button>
   );

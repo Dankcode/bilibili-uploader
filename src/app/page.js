@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3, Library, Menu, PanelLeftClose, PanelLeftOpen, PlugZap,
-  Stethoscope, Workflow, X, LayoutDashboard, Inbox, Server, Send,
+  Stethoscope, Workflow, X, LayoutDashboard, Inbox, Server, Send, Camera,
 } from 'lucide-react';
 import AutomationHub from '@/components/AutomationHub';
 import OperationsOverview from '@/components/OperationsOverview';
@@ -15,6 +15,8 @@ import ProcessDetail from '@/components/process/ProcessDetail';
 import MailCenter from '@/components/MailCenter';
 import AgentActivity from '@/components/AgentActivity';
 import PublishCenter from '@/components/PublishCenter';
+import StudioRuns from '@/components/StudioRuns';
+import ScreenshotViewer from '@/components/ScreenshotViewer';
 import styles from './page.module.css';
 
 const NAV_GROUPS = [
@@ -35,6 +37,7 @@ const NAV_GROUPS = [
       ['connections', 'Connections', PlugZap, 'Authorize providers and YouTube channels.'],
       ['runtime', 'Runtime', Server, 'Configure database location, backend API, and worker.'],
       ['diagnostics', 'Diagnostics', Stethoscope, 'Run system checks and inspect configuration.'],
+      ['screenshots', 'Run screenshots', Camera, 'What the Studio uploader saw. Delete what you no longer need.'],
       ['agent', 'MCP activity', Workflow, 'What agents changed.'],
     ],
   },
@@ -55,11 +58,21 @@ export default function Dashboard() {
   const [systemExpanded, setSystemExpanded] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [processVideoId, setProcessVideoId] = useState('');
+  const [viewerPath, setViewerPath] = useState('');
+  const [focusRun, setFocusRun] = useState('');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('code') && params.get('state')) setActiveView('connections');
     else if (VIEW_META[params.get('view')]) setActiveView(params.get('view'));
+    if (params.get('view') === 'screenshots') {
+      setSystemExpanded(true);
+      if (params.get('file')) {
+        // Shared link to one screenshot: open it, and scroll its run into view behind it.
+        setViewerPath(params.get('file'));
+        setFocusRun(params.get('file').split(/[\\/]+/).filter(Boolean).at(-2) || '');
+      }
+    }
   }, []);
 
   const loadOverview = useCallback(async () => {
@@ -152,9 +165,11 @@ export default function Dashboard() {
           {activeView === 'diagnostics' && <Troubleshooter onNavigate={navigate} />}
           {activeView === 'agent' && <AgentActivity />}
           {activeView === 'publish' && <PublishCenter />}
+          {activeView === 'screenshots' && <StudioRuns focusRun={focusRun} refreshKey={refreshKey} />}
         </main>
         {processVideoId && <div className={styles.modalOverlay} onMouseDown={(event) => event.target === event.currentTarget && setProcessVideoId('')}><div className={styles.dashboardProcessDrawer}><ProcessDetail videoId={processVideoId} embedded onClose={() => setProcessVideoId('')} onChanged={refreshWorkspace} /></div></div>}
       </div>
+      <ScreenshotViewer initialPath={viewerPath} onShowRun={(run) => { setFocusRun(run); navigate('screenshots'); }} onDeleted={() => setRefreshKey((value) => value + 1)} />
     </div>
   );
 }

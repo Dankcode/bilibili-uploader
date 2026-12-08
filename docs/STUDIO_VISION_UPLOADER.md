@@ -185,6 +185,17 @@ Match cost measured on a 1280×900 screen: ~26 ms per template, ~0.6 s for all
 24. A Retina screenshot is ~4× the pixels, so budget ~0.1 s per template
 there; each poll matches the gates plus the control it is waiting for.
 
+## Screenshots in the app
+
+Every screenshot the helper saves (`missing-*`, `needs-human-*`,
+`upload-confirmed`, …) is announced as a `STUDIO_EVENT {"type":"screenshot"}`
+line. The pipeline records it as a `studioScreenshot` asset on the upload
+step, so the step panel shows the newest one large (live while the run waits
+for you, and after a failure) with earlier ones as thumbnails. The failure
+`STUDIO_RESULT` also carries `screenshot`. Files stay in
+`video-work/studio-runs/<run>/`; delete them in System tools ▸ Run
+screenshots.
+
 ## Operating rules
 
 - **Don't touch the mouse or keyboard during a run.** Move the pointer into a

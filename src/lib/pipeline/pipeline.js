@@ -679,6 +679,15 @@ async function runStep(job, step, currentFilePath, currentMeta) {
         },
       } : {}),
     };
+    // Screenshots the Studio screen uploader saves (failure, needs-you,
+    // confirmation) are attached to this step as they happen, so the step
+    // panel shows what the screen looked like without opening the server.
+    uploadMeta.onStudioScreenshot = (shot) => {
+      saveAsset(job.id, 'studioScreenshot', String(shot.path), {
+        stepId: step.id, stage: shot.stage || '', label: shot.label || '', run: shot.run || '', attempt: step.attempt || 1,
+      });
+      appendStepLog(step.id, `Screenshot saved (${shot.label || 'screen'} at ${shot.stage || 'unknown step'}): ${shot.path}`);
+    };
     // RELEASE LAYER: budget reservation + upload receipt handshake. A spent
     // budget throws a DeferredError (handled in runNextQueuedJob); an earlier
     // unconfirmed attempt is reconciled instead of uploaded twice.

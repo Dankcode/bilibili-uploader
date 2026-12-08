@@ -157,6 +157,8 @@ export async function upload(filePath, meta = {}, onProgress = () => {}) {
     onStudioEvent: (studioEvent) => {
       if (studioEvent?.type === 'needs_human') {
         onProgress(Math.max(10, Number(studioEvent.percent) || 12), 'Needs you: finish signing in or verifying in the browser on the upload machine');
+      } else if (studioEvent?.type === 'screenshot' && studioEvent.path) {
+        try { meta.onStudioScreenshot?.(studioEvent); } catch { /* evidence only; never fail the upload */ }
       } else if (studioEvent?.type === 'progress') {
         onProgress(Math.min(99, Math.max(10, Number(studioEvent.percent) || 10)), studioEvent.note || studioEvent.stage || 'Uploading in Studio');
       }

@@ -224,6 +224,7 @@ class Session:
         self.stage = 'start'
         self._shot = None
         self._scale = 1.0
+        self.last_screenshot = ''
 
     # ---- screen
 
@@ -251,6 +252,10 @@ class Session:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         path = self.run_dir / f'{label}.png'
         cv2.imwrite(str(path), self._shot)
+        self.last_screenshot = str(path)
+        # Broadcast it: the app attaches the file to the upload step so it
+        # shows in the step panel, live and after a failure.
+        event('screenshot', stage=self.stage, label=label, path=str(path), run=self.run_dir.name)
         return str(path)
 
     def fail(self, message, code=EXIT_FAILED, deferrable=False):
@@ -773,7 +778,7 @@ def main():
     except StudioError as error:
         emit('STUDIO_RESULT', {
             'ok': False, 'stage': error.stage, 'sent': error.sent, 'deferrable': error.deferrable,
-            'error': str(error), 'runDir': str(run_dir),
+            'error': str(error), 'runDir': str(run_dir), 'screenshot': getattr(session, 'last_screenshot', ''),
         })
         return error.code
     except ValueError as error:
@@ -784,6 +789,7 @@ def main():
         emit('STUDIO_RESULT', {
             'ok': False, 'stage': getattr(session, 'stage', 'start'), 'sent': sent,
             'error': f'{type(error).__name__}: {error}', 'runDir': str(run_dir),
+            'screenshot': getattr(session, 'last_screenshot', ''),
         })
         return EXIT_FAILED
 

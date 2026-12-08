@@ -1,6 +1,7 @@
 import db from '../db/sqlite.js';
 import { getPreset } from './presets.js';
 import { getProcessor, getSource, getUploader, validateProcessorChain } from './registry.js';
+import { screenshotParts, screenshotPaths } from '../text/screenshotLinks.js';
 
 function parseJson(value, fallback) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
@@ -30,6 +31,10 @@ function assetNodeId(asset, nodes) {
   if (['glossary', 'onscreen', 'corrections'].includes(asset.kind)) return 'processor:ocrContext';
   if (asset.kind === 'context') return parseJson(asset.meta_json, {}).merged ? 'processor:ocrContext' : 'processor:videoContext';
   if (asset.kind === 'remote') return nodes.find((node) => node.role === 'uploader')?.id;
+  if (asset.kind === 'studioScreenshot') {
+    const stepId = Number(parseJson(asset.meta_json, {}).stepId);
+    return nodes.find((node) => node.stepId === stepId)?.id || nodes.find((node) => node.role === 'uploader')?.id;
+  }
   return null;
 }
 
@@ -52,6 +57,7 @@ export function graphFromJob(job) {
       attempt: Number(step.attempt) || 1,
       metrics: parseJson(step.metrics_json, {}),
       assets: [],
+      screenshots: [],
       hasLog: Boolean(String(step.log || '').trim()),
       error: step.status === 'failed' ? (step.progress_note || job.error || '') : '',
       position: { x: index, y: 0 },
@@ -60,13 +66,28 @@ export function graphFromJob(job) {
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   for (const asset of assets) {
     const node = nodeMap.get(assetNodeId(asset, nodes));
-    if (node) node.assets.push({
+    if (!node) continue;
+    if (asset.kind === 'studioScreenshot') {
+      const meta = parseJson(asset.meta_json, {});
+      node.screenshots.push({ path: asset.file_path, label: meta.label || '', stage: meta.stage || '', attempt: meta.attempt || 1, createdAt: asset.created_at });
+      continue;
+    }
+    node.assets.push({
       id: asset.id,
       kind: asset.kind,
       createdAt: asset.created_at,
       href: `/api/control/pipeline/assets/${asset.id}`,
       path: asset.file_path,
     });
+  }
+  // Runs from before screenshots were broadcast only name the file in the
+  // error text; show those too.
+  for (const node of nodes) {
+    for (const shotPath of screenshotPaths(node.error)) {
+      if (!node.screenshots.some((shot) => shot.path === shotPath)) {
+        node.screenshots.push({ path: shotPath, label: screenshotParts(shotPath).file.replace(/\.[^.]+$/, ''), stage: '', attempt: node.attempt, createdAt: '' });
+      }
+    }
   }
   return {
     nodes,

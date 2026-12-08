@@ -6,7 +6,8 @@ import {
   ChevronLeft, ChevronRight, Edit3, ExternalLink,
   RefreshCw, RotateCcw, Search, StopCircle, Trash2, X,
 } from 'lucide-react';
-import { errorHeadline } from './process/stepInfo';
+import { ScreenshotLink } from './ui/ErrorText';
+import { screenshotHeadline, screenshotPaths } from '../lib/text/screenshotLinks.js';
 import ChannelTag from './ui/ChannelTag';
 import styles from '../app/page.module.css';
 
@@ -201,7 +202,7 @@ export default function VideoLibrary({ refreshKey = 0 }) {
                   <td className={styles.checkboxCell} onClick={(event) => event.stopPropagation()}><input type="checkbox" checked={selected.has(video.id)} onChange={() => toggleOne(video.id)} aria-label={`Select ${video.title}`} /></td>
                   <td><ChannelTag channel={video.channel} /></td>
                   <td><strong>{video.content?.deliveryTitle || video.title}</strong>{video.content?.sourceTitle && video.content.sourceTitle !== (video.content?.deliveryTitle || video.title) ? <small>{video.content.sourceTitle}</small> : null}</td>
-                  <td><span className={`${styles.statusPill} ${tone(video.job?.status || video.status)}`}>{video.job?.status || video.status}</span>{!video.job?.error && <small>{deliveryLabel(video)}</small>}{video.job?.error && <small className={styles.rowError} title={video.job.error}>{errorHeadline(video.job.error)}</small>}</td>
+                  <td><span className={`${styles.statusPill} ${tone(video.job?.status || video.status)}`}>{video.job?.status || video.status}</span>{!video.job?.error && <small>{deliveryLabel(video)}</small>}{video.job?.error && <small className={styles.rowError} title={video.job.error}>{screenshotHeadline(video.job.error)}</small>}{screenshotPaths(video.job?.error).map((shot) => <ScreenshotLink key={shot} path={shot} />)}</td>
                   <td>{video.scheduledAt ? new Date(video.scheduledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Immediate'}</td>
                   <td>{number.format(video.metrics?.views || 0)}</td>
                   <td className={styles.rowActionsCell}><div className={styles.rowActions}>

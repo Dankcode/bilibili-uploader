@@ -12,7 +12,7 @@
  * outlined = queued, dashed = held for budget, solid red = failed.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { errorHeadline } from './process/stepInfo';
+import ErrorText from './ui/ErrorText';
 import styles from '../app/page.module.css';
 import YouTubePosts from './YouTubePosts';
 import Section from './ui/Section';
@@ -111,7 +111,7 @@ export default function PublishCenter() {
           {receipt.resolvedBy ? ` · settled by ${receipt.resolvedBy}` : ''}
         </small>
         {receipt.url && <small><a href={receipt.url} target="_blank" rel="noreferrer">{receipt.url}</a></small>}
-        {receipt.lastError && <small className={styles.releaseError} title={receipt.lastError}>{errorHeadline(receipt.lastError)}</small>}
+        {receipt.lastError && <ErrorText as="small" className={styles.releaseError} text={receipt.lastError} />}
         {['sent', 'claimed'].includes(receipt.state) && (receipt.videoId
           ? <a className={styles.receiptAnswerLink} href={`/videos/${receipt.videoId}`}>Open video <ArrowRight size={13} /></a>
           : <small>Retry job {receipt.jobId} to answer.</small>)}

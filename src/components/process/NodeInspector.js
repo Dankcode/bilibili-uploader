@@ -5,7 +5,9 @@ import { Copy, ExternalLink, RotateCcw, X } from 'lucide-react';
 import CorrectionsReview from './CorrectionsReview';
 import ReceiptDialog from './ReceiptDialog';
 import Section from '../ui/Section';
-import { STATUS_TEXT, errorHeadline, humanDuration, rerunDescription, stepDescription } from './stepInfo';
+import ErrorText from '../ui/ErrorText';
+import StepScreenshots from './StepScreenshots';
+import { STATUS_TEXT, humanDuration, rerunDescription, stepDescription } from './stepInfo';
 import styles from '../../app/page.module.css';
 
 /**
@@ -62,7 +64,8 @@ export default function NodeInspector({ node, nodes = [], videoId, jobId, canApp
     <div className={styles.nodeInspectorHeader}><div><span className={styles.eyebrow}>{node.role}</span><h2>{node.label}</h2></div><button className={styles.iconButton} type="button" onClick={onClose} aria-label="Close step details"><X size={16} /></button></div>
     <p className={`${styles.inspectorStatus} ${node.status === 'failed' ? styles.inspectorStatusFailed : ''}`}>{facts}</p>
     <p className={styles.inspectorPurpose}>{stepDescription(node)}</p>
-    {node.status === 'failed' && node.error ? <p className={styles.inspectorError} title="Full text is in the step log below">{errorHeadline(node.error)}</p> : null}
+    {node.status === 'failed' && node.error ? <ErrorText as="p" className={styles.inspectorError} title="Full text is in the step log below" text={node.error} /> : null}
+    <StepScreenshots screenshots={node.screenshots} failed={node.status === 'failed'} />
     {node.status === 'running' && node.progressNote ? <p className={styles.inspectorPurpose}>{node.progressNote}</p> : null}
 
     <RerunFromHere node={node} nodes={nodes} canRerun={canRerun} onRerun={onRerun} />

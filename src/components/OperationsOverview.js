@@ -6,6 +6,7 @@ import { AlertTriangle, Bot, RefreshCw } from 'lucide-react';
 import ChannelTag from './ui/ChannelTag';
 import Section from './ui/Section';
 import { errorHeadline } from '../lib/text/errorHeadline.js';
+import { screenshotPaths, withoutScreenshotNote } from '../lib/text/screenshotLinks.js';
 import styles from '../app/page.module.css';
 
 const number = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -17,7 +18,7 @@ function AttentionRow({ item, onOpen }) {
   return <button type="button" className={styles.attentionRow} onClick={() => onOpen(item.videoId)} disabled={!item.videoId}>
     <ChannelTag channel={item.channel} />
     <strong>{item.title}</strong>
-    <span className={styles.attentionHeadline}>{item.headline}</span>
+    <span className={styles.attentionHeadline}>{withoutScreenshotNote(item.headline)}{screenshotPaths(item.headline).length ? ' · screenshot saved' : ''}</span>
     <span className={styles.attentionAction}>{item.owner === 'you' ? item.action : item.hermes?.text}</span>
   </button>;
 }
