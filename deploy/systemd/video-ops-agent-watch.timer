@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for new failed VideoOps jobs every 10 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

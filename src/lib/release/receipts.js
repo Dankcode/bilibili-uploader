@@ -163,11 +163,11 @@ export function findOpenReceipts(jobId, stepId) {
 export function listReceipts({ limit = 50 } = {}) {
   const cap = Math.max(1, Math.min(200, Number(limit) || 50));
   return db.prepare(`
-    SELECT r.*, vr.title AS video_title, j.status AS job_status
+    SELECT r.*, vr.title AS video_title, vr.id AS video_id, j.status AS job_status
     FROM upload_receipts r
     LEFT JOIN video_jobs j ON j.id = r.job_id
     LEFT JOIN video_records vr ON vr.id = j.video_record_id
     ORDER BY CASE WHEN r.state IN ('sent', 'claimed') THEN 0 ELSE 1 END, r.updated_at DESC
     LIMIT ?
-  `).all(cap).map((row) => ({ ...toPublic(row), videoTitle: row.video_title || '', jobStatus: row.job_status || '' }));
+  `).all(cap).map((row) => ({ ...toPublic(row), videoTitle: row.video_title || '', videoId: row.video_id || '', jobStatus: row.job_status || '' }));
 }

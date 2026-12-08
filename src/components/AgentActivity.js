@@ -15,7 +15,7 @@ export default function AgentActivity() {
   useEffect(() => { load(); }, [load]);
   return <section aria-label="MCP agent activity" className={styles.panelBody} style={{ maxWidth: 1000 }}>
     <div className={styles.cardHeader}><h2>MCP agent activity</h2><button className={styles.buttonSecondary} onClick={() => load()} disabled={busy}>Refresh activity</button></div>
-    <p>Every change an MCP client makes through the agent bridge is recorded here. See docs/MCP_AGENT_BRIDGE.md to connect a client.</p>
+    <p>Changes made by agents. Setup: docs/MCP_AGENT_BRIDGE.md.</p>
     {error && <p role="alert">{error}</p>}
     {!items.length && !busy && <p>No agent changes recorded yet.</p>}
     {items.map((item) => <article key={item.id} style={{ borderBottom: '1px solid var(--border)', padding: '12px 0' }}>

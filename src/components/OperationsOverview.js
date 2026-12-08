@@ -34,7 +34,7 @@ export default function OperationsOverview({ payload, loading, error, onRefresh,
   const [cleaning, setCleaning] = useState(false);
 
   const loadRetention = () => fetch('/api/control/operations/media-retention', { cache: 'no-store' })
-    .then((response) => response.ok ? response.json() : Promise.reject(new Error('Could not load local media cleanup.')))
+    .then((response) => response.ok ? response.json() : Promise.reject(new Error('Cleanup failed to load.')))
     .then((data) => { setRetention(data); setRetentionError(''); })
     .catch((loadError) => setRetentionError(loadError.message));
   useEffect(() => { loadRetention(); }, []);
@@ -43,14 +43,14 @@ export default function OperationsOverview({ payload, loading, error, onRefresh,
     try {
       const response = await fetch('/api/control/operations/media-retention', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'settings', enabled, retentionDays: retention?.retentionDays || 7 }) });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not update cleanup settings.');
+      if (!response.ok) throw new Error(data.error || 'Cleanup settings not saved.');
       setRetention(data);
     } catch (updateError) { setRetentionError(updateError.message); }
   }
 
   async function cleanReviewedMedia() {
     const candidates = retention?.preview?.candidates || [];
-    if (!candidates.length || !window.confirm(`Remove ${candidates.length} reviewed local media file(s)? Video records and upload history will remain.`)) return;
+    if (!candidates.length || !window.confirm(`Delete ${candidates.length} local file(s)? Records and history stay.`)) return;
     setCleaning(true);
     try {
       const response = await fetch('/api/control/operations/media-retention', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'cleanup', assetIds: candidates.map((candidate) => candidate.assetId) }) });
@@ -113,26 +113,25 @@ export default function OperationsOverview({ payload, loading, error, onRefresh,
           <section className={styles.opsPanel}>
             <div className={styles.opsPanelHeader}>
               <div>
-                <span className={styles.eyebrow}>Catalog activity</span>
+                
                 <h2>Video operations</h2>
               </div>
               <button type="button" className={styles.textButton} onClick={() => onNavigate('library')}>Open library <ArrowRight size={14} /></button>
             </div>
             <div className={styles.opsTableWrap}>
               <table className={styles.opsTable}>
-                <thead><tr><th>Scraped source</th><th>Delivery record</th><th>Workflow</th><th>Stage</th><th>Schedule</th><th>Views</th></tr></thead>
+                <thead><tr><th>Video</th><th>Workflow</th><th>Stage</th><th>Schedule</th><th>Views</th></tr></thead>
                 <tbody>
                   {recent.map((video) => (
                     <tr key={video.id} className={styles.overviewVideoRow} onClick={() => onOpenProcess?.(video.id)}>
-                      <td><strong>{video.content?.sourceTitle || video.title}</strong><span>{video.content?.sourceUrl ? 'Bilibili source linked' : (video.campaign || video.sourceType)}</span></td>
-                      <td><strong>{video.content?.deliveryTitle || video.title}</strong><span>{video.content?.deliveryUrl ? 'YouTube delivery linked' : 'Awaiting delivery'}</span></td>
+                      <td><strong>{video.content?.deliveryTitle || video.title}</strong><span>{video.content?.sourceUrl ? 'Bilibili' : (video.campaign || video.sourceType)} · {video.content?.deliveryUrl ? 'on YouTube' : 'not uploaded yet'}</span></td>
                       <td>{video.job?.processorIds?.length ? video.job.processorIds.join(' / ') : 'Source only'}</td>
                       <td><span className={`${styles.statusPill} ${statusTone(video.job?.status || video.status)}`}>{video.job?.status || video.status}</span></td>
                       <td>{video.scheduledAt ? new Date(video.scheduledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Immediate'}</td>
                       <td>{number.format(video.metrics?.views || 0)}</td>
                     </tr>
                   ))}
-                  {!recent.length && <tr><td colSpan="6"><div className={styles.emptyTable}>No videos have entered the operations catalog.</div></td></tr>}
+                  {!recent.length && <tr><td colSpan="5"><div className={styles.emptyTable}>No videos yet.</div></td></tr>}
                 </tbody>
               </table>
             </div>
@@ -142,7 +141,7 @@ export default function OperationsOverview({ payload, loading, error, onRefresh,
         <aside className={styles.overviewRail}>
           <section className={styles.opsPanel}>
             <div className={styles.opsPanelHeader}>
-              <div><span className={styles.eyebrow}>Live checks</span><h2>Automation health</h2></div>
+              <div><h2>Automation health</h2></div>
             </div>
             <div className={styles.healthList}>
               {(payload?.health || []).map((item) => (
@@ -157,7 +156,7 @@ export default function OperationsOverview({ payload, loading, error, onRefresh,
 
           <section className={styles.opsPanel}>
             <div className={styles.opsPanelHeader}>
-              <div><span className={styles.eyebrow}>Priority order</span><h2>Next up</h2></div>
+              <div><h2>Next up</h2></div>
             </div>
             <div className={styles.nextList}>
               {(overview?.nextUp || []).map((video, index) => (
@@ -171,10 +170,10 @@ export default function OperationsOverview({ payload, loading, error, onRefresh,
             <button type="button" className={styles.railAction} onClick={() => onNavigate('automation')}>Plan a batch <ArrowRight size={14} /></button>
           </section>
           <section className={styles.opsPanel}>
-            <div className={styles.opsPanelHeader}><div><span className={styles.eyebrow}>Local storage</span><h2>Weekly media cleanup</h2></div></div>
+            <div className={styles.opsPanelHeader}><div><h2>Weekly media cleanup</h2></div></div>
             <div className={styles.retentionPanel}>
               <label><input type="checkbox" checked={Boolean(retention?.enabled)} onChange={(event) => updateRetention(event.target.checked)} /> Enable weekly scan</label>
-              <small>Scans terminal files in <code>video-work</code> after 7 days. Deletion always requires this review button.</small>
+              <small>Files in <code>video-work</code> over 7 days old. Deleted only after review.</small>
               <strong>{retention?.preview?.candidates?.length || 0} file(s) eligible now</strong>
               <button type="button" className={styles.toolbarButton} disabled={!retention?.preview?.candidates?.length || cleaning} onClick={cleanReviewedMedia}>{cleaning ? 'Removing…' : 'Review and remove local files'}</button>
               {retentionError ? <span className={styles.rowError}>{retentionError}</span> : null}

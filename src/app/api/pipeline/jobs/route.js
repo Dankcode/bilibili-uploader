@@ -5,13 +5,14 @@ import { withOperator } from '../../../../lib/agent/auth.js';
  * POST { action, ... }  → explicit whitelist:
  *   'create' { sourceId, sourceInput, processorIds, uploaderId, options }
  *   'retry'  { jobId }        'cancel' { jobId }
+ *   'rerunFrom' { jobId, stepId, settleReceipt? } — run again from one step
  * Unknown action → 400 + valid list. Validate every id against
  * lib/pipeline/registry.js before touching lib/pipeline/pipeline.js.
  */
 import { NextResponse } from 'next/server.js';
 import { withVersion } from '../../../../lib/agent/concurrency.js';
 import {
-  approveCorrections, approveMetadata, bulkJobAction, cancelJob, createJob, createJobBatch, listJobs, retryJob, updateQueuedJob,
+  approveCorrections, approveMetadata, bulkJobAction, cancelJob, createJob, createJobBatch, listJobs, rerunFromStep, retryJob, updateQueuedJob,
 } from '../../../../lib/pipeline/pipeline';
 
 async function handleGET(request) {
@@ -40,7 +41,12 @@ async function handlePOST(request) {
       });
     }
     if (body.action === 'retry') {
-      return NextResponse.json({ job: retryJob(body.jobId) });
+      // The console is the operator: it may settle an unconfirmed upload and
+      // allow one attempt past the cap in the same click.
+      return NextResponse.json({ job: retryJob(body.jobId, { overrideLimit: body.overrideLimit === true, settleReceipt: body.settleReceipt || null }) });
+    }
+    if (body.action === 'rerunFrom') {
+      return NextResponse.json({ job: rerunFromStep(body.jobId, body.stepId, { settleReceipt: body.settleReceipt || null }) });
     }
     if (body.action === 'cancel') {
       return NextResponse.json({ job: cancelJob(body.jobId) });
@@ -54,9 +60,9 @@ async function handlePOST(request) {
     if (body.action === 'approveCorrections') {
       return NextResponse.json({ job: approveCorrections(body.jobId, body.corrections) });
     }
-    return NextResponse.json({ error: 'Unknown action. Valid actions: create|createBatch|update|retry|cancel|bulkRetry|bulkCancel|approveMetadata|approveCorrections' }, { status: 400 });
+    return NextResponse.json({ error: 'Unknown action. Valid actions: create|createBatch|update|retry|rerunFrom|cancel|bulkRetry|bulkCancel|approveMetadata|approveCorrections' }, { status: 400 });
   } catch (error) {
-    return NextResponse.json({ error: error.message, code: error.code }, { status: error.status || 400 });
+    return NextResponse.json({ error: error.message, code: error.code, receipt: error.receipt }, { status: error.status || 400 });
   }
 }
 

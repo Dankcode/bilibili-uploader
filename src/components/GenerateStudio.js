@@ -189,9 +189,13 @@ export default function GenerateStudio({ defaultSourceInput = '', youtubeAuthori
   };
 
   const jobAction = async (action, jobId) => {
-    await fetch('/api/control/pipeline/jobs', {
+    const response = await fetch('/api/control/pipeline/jobs', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, jobId }),
-    });
+    }).catch((requestError) => ({ ok: false, json: async () => ({ error: requestError.message }) }));
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      setError(payload.error || `Could not ${action} job ${jobId}.`);
+    }
     loadJobs();
   };
 

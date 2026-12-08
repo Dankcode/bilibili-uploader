@@ -7,6 +7,7 @@ import {
   ChevronLeft, ChevronRight, Edit3, ExternalLink,
   RefreshCw, RotateCcw, Search, StopCircle, Trash2, X,
 } from 'lucide-react';
+import { errorHeadline } from './process/stepInfo';
 import styles from '../app/page.module.css';
 
 const number = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -84,7 +85,11 @@ export default function VideoLibrary({ refreshKey = 0 }) {
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Bulk operation failed');
       const failed = payload.results.filter((result) => !result.ok).length;
+      const firstFailure = payload.results.find((result) => !result.ok);
       setNotice(`${payload.results.length - failed} jobs updated${failed ? `, ${failed} skipped` : ''}.`);
+      // Say why: a skipped retry is usually an unsettled upload or a used-up cap,
+      // both of which the video's own page can resolve.
+      if (firstFailure) setError(`Job ${firstFailure.jobId}: ${firstFailure.error}${failed > 1 ? ` (and ${failed - 1} more)` : ''}. Open the video to fix it.`);
       await load();
     } catch (actionError) {
       setError(actionError.message);
@@ -92,7 +97,7 @@ export default function VideoLibrary({ refreshKey = 0 }) {
   }
 
   async function deleteRecord(video) {
-    if (!window.confirm(`Delete “${video.title}” from the catalog? Media, job and publication history will be retained. Active jobs must be canceled first.`)) return;
+    if (!window.confirm(`Delete “${video.title}”? History is kept. Cancel active jobs first.`)) return;
     setNotice(''); setError('');
     try {
       const response = await fetch('/api/control/operations/videos', {
@@ -101,7 +106,7 @@ export default function VideoLibrary({ refreshKey = 0 }) {
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Could not delete video record');
-      setNotice('Video record deleted from the catalog.');
+      setNotice('Deleted.');
       if (data.videos.length === 1 && offset > 0) setOffset(Math.max(0, offset - data.limit));
       else await load();
     } catch (deleteError) { setError(deleteError.message); }
@@ -168,23 +173,23 @@ export default function VideoLibrary({ refreshKey = 0 }) {
 
       <div className={styles.opsPanel}>
         <div className={styles.catalogHeader}>
-          <div><span className={styles.eyebrow}>SQL catalog</span><h2>{number.format(data.total)} videos</h2></div>
+          <div><h2>{number.format(data.total)} videos</h2></div>
           <span>{loading ? 'Updating' : `${data.offset + 1}-${Math.min(data.offset + data.limit, data.total || 0)}`}</span>
         </div>
         <div className={styles.opsTableWrap}>
           <table className={`${styles.opsTable} ${styles.libraryTable}`}>
             <thead><tr>
               <th className={styles.checkboxCell}><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all visible videos" /></th>
-              <th>Scraped source</th><th>Delivery record</th><th>Campaign</th><th>Stage</th><th>Workflow</th><th>Schedule</th><th>Views</th><th aria-label="Actions" />
+              <th>Video</th><th>Status</th><th>Campaign</th><th>Workflow</th><th>Schedule</th><th>Views</th><th aria-label="Actions" />
             </tr></thead>
             <tbody>
               {data.videos.map((video) => (
                 <tr key={video.id} className={styles.libraryRow} onClick={() => window.location.assign(`/videos/${video.id}`)}>
                   <td className={styles.checkboxCell} onClick={(event) => event.stopPropagation()}><input type="checkbox" checked={selected.has(video.id)} onChange={() => toggleOne(video.id)} aria-label={`Select ${video.title}`} /></td>
-                  <td><strong>{video.content?.sourceTitle || video.title}</strong><span>{video.content?.sourceUrl ? 'Bilibili source linked' : `${video.sourceType} · ${video.language || 'source language'}`}</span></td>
-                  <td><strong>{video.content?.deliveryTitle || video.title}</strong><span className={`${styles.statusPill} ${tone(video.publication?.platformId === 'youtube' || video.status === 'published' ? 'published' : (video.job?.status || video.status))}`}>{deliveryLabel(video)}</span><small>{video.content?.deliveryUrl ? 'YouTube delivery linked' : (video.publication?.youtubeAuthorization?.channelTitle || video.publication?.youtubeAuthorization?.emailAddress || 'No YouTube delivery')}</small></td>
+                  {/* One cell per video: the source title only appears when the delivered title differs from it. */}
+                  <td><strong>{video.content?.deliveryTitle || video.title}</strong>{video.content?.sourceTitle && video.content.sourceTitle !== (video.content?.deliveryTitle || video.title) ? <small>From: {video.content.sourceTitle}</small> : null}<span>{video.content?.sourceUrl ? 'Bilibili' : video.sourceType}{video.publication?.youtubeAuthorization?.channelTitle ? ` → ${video.publication.youtubeAuthorization.channelTitle}` : ''}</span></td>
+                  <td><span className={`${styles.statusPill} ${tone(video.job?.status || video.status)}`}>{video.job?.status || video.status}</span><small>{deliveryLabel(video)}</small>{video.job?.error && <small className={styles.rowError} title={video.job.error}>{errorHeadline(video.job.error)}</small>}</td>
                   <td>{video.campaign || 'Unassigned'}</td>
-                  <td><span className={`${styles.statusPill} ${tone(video.job?.status || video.status)}`}>{video.job?.status || video.status}</span>{video.job?.error && <small className={styles.rowError}>{video.job.error}</small>}</td>
                   <td>{video.job?.processorIds?.length ? video.job.processorIds.join(' / ') : 'Source only'}</td>
                   <td>{video.scheduledAt ? new Date(video.scheduledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Immediate'}</td>
                   <td>{number.format(video.metrics?.views || 0)}</td>
@@ -197,7 +202,7 @@ export default function VideoLibrary({ refreshKey = 0 }) {
                   </td>
                 </tr>
               ))}
-              {!data.videos.length && <tr><td colSpan="9"><div className={styles.emptyTable}>{loading ? 'Loading catalog...' : 'No videos match this view.'}</div></td></tr>}
+              {!data.videos.length && <tr><td colSpan="8"><div className={styles.emptyTable}>{loading ? 'Loading catalog...' : 'No videos match this view.'}</div></td></tr>}
             </tbody>
           </table>
         </div>

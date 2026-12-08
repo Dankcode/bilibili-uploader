@@ -38,6 +38,8 @@ import { emitMailEvent } from '../mail/events.js';
 import { DEFERRED_CODE } from '../release/governor.js';
 import { AGENT_INPUT_CODE, notifyAgent } from './agentInput.js';
 import { releaseUpload } from '../release/publish.js';
+import { resolveReceipt } from '../release/service.js';
+import { retryBlocker, unsettledReceiptFrom } from './retryPolicy.js';
 import { UPLOAD_METHODS, methodNeedsAuthorization, normalizeUploadMethod } from '../youtube/uploadMethod.js';
 
 const SOURCE_ADAPTERS = {
@@ -322,7 +324,7 @@ function saveAsset(jobId, kind, filePath, meta = {}) {
 function getLatestLocalAsset(jobId) {
   const asset = db.prepare(`
     SELECT file_path, meta_json FROM video_assets
-    WHERE job_id = ? AND kind IN (
+    WHERE job_id = ? AND COALESCE(superseded_at, '') = '' AND kind IN (
       'videoEditor', 'original', 'voiceover', 'faceFusion', 'metadata', 'aiEditor', 'sceneCut',
       'videoContext', 'ocrContext'
     )
@@ -638,7 +640,7 @@ async function runStep(job, step, currentFilePath, currentMeta) {
     // Last check before anything leaves the machine: the file being published
     // must still have its source's size, length, frame rate and audio. Edits
     // are supposed to change pixels, not these; a mismatch means a bad render.
-    const source = db.prepare("SELECT file_path FROM video_assets WHERE job_id = ? AND kind = 'original' ORDER BY id DESC LIMIT 1").get(job.id);
+    const source = db.prepare("SELECT file_path FROM video_assets WHERE job_id = ? AND kind = 'original' AND COALESCE(superseded_at, '') = '' ORDER BY id DESC LIMIT 1").get(job.id);
     if (source?.file_path && currentFilePath && path.resolve(source.file_path) !== path.resolve(currentFilePath) && fs.existsSync(source.file_path)) {
       const [sourceProbe, outputProbe] = await Promise.all([probeVideo(source.file_path), probeVideo(currentFilePath)]);
       const comparison = await compareFilesToSource(source.file_path, currentFilePath, sourceProbe, outputProbe);
@@ -652,7 +654,7 @@ async function runStep(job, step, currentFilePath, currentMeta) {
       if (blocker) throw new Error(`Source already uploaded or submitted: ${blocker.url || blocker.remoteId || blocker.reason}`);
     }
     if (job.agent_principal) {
-      const asset = db.prepare("SELECT meta_json FROM video_assets WHERE job_id = ? AND kind = 'metadata' ORDER BY id DESC LIMIT 1").get(job.id);
+      const asset = db.prepare("SELECT meta_json FROM video_assets WHERE job_id = ? AND kind = 'metadata' AND COALESCE(superseded_at, '') = '' ORDER BY id DESC LIMIT 1").get(job.id);
       if (asset) currentMeta = { ...currentMeta, ...parseJson(asset.meta_json, {}) };
     }
     const adapter = UPLOADER_ADAPTERS[id];
@@ -1056,13 +1058,37 @@ export function listJobs(filter = {}) {
   }));
 }
 
-export function retryJob(jobId) {
+export { retryBlocker };
+
+function retryError(message, code, extra = {}) {
+  return Object.assign(new Error(message), { code, status: 409, ...extra });
+}
+
+/**
+ * Re-queue a failed or canceled job from its first unfinished step.
+ *   overrideLimit — operator only: allow one attempt past max_attempts. The cap
+ *                   is raised by exactly one, so agents stay bounded after it.
+ *   settleReceipt — { id, resolution: 'confirm'|'abandon', url } settles the
+ *                   unconfirmed upload first, in the same request.
+ */
+export function retryJob(jobId, { overrideLimit = false, settleReceipt = null } = {}) {
   const job = db.prepare('SELECT * FROM video_jobs WHERE id = ?').get(jobId);
-  if (!job) throw new Error(`Job not found: ${jobId}`);
+  if (!job) throw Object.assign(new Error(`Job not found: ${jobId}`), { code: 'NOT_FOUND', status: 404 });
   if (job.video_record_id && db.prepare("SELECT 1 FROM video_records WHERE id = ? AND deleted_at != ''").get(job.video_record_id)) throw new Error('This video record was deleted and its jobs cannot be retried.');
-  if (!['failed', 'canceled'].includes(job.status)) throw new Error('Only failed or canceled jobs can be retried');
-  const attempts = db.prepare('SELECT MAX(attempt) AS attempts FROM video_job_steps WHERE job_id = ?').get(jobId)?.attempts || 1;
-  if (attempts >= (job.max_attempts || 3)) throw new Error(`Maximum retry count reached (${job.max_attempts || 3})`);
+  if (!['failed', 'canceled'].includes(job.status)) throw retryError('Only failed or canceled jobs can be retried', 'NOT_RETRYABLE');
+  let blocker = retryBlocker(job);
+  if (blocker?.code === 'RECEIPT_UNSETTLED' && settleReceipt && Number(settleReceipt.id) === blocker.receipt.id) {
+    resolveReceipt(blocker.receipt.id, { action: settleReceipt.resolution, url: settleReceipt.url || '' });
+    logJob(job.id, `receipt #${blocker.receipt.id} settled by operator as ${settleReceipt.resolution}`);
+    blocker = retryBlocker(job);
+  }
+  if (blocker?.code === 'RECEIPT_UNSETTLED') throw retryError(blocker.message, blocker.code, { receipt: blocker.receipt });
+  const attempts = blocker?.attempts || db.prepare('SELECT MAX(attempt) AS attempts FROM video_job_steps WHERE job_id = ?').get(jobId)?.attempts || 1;
+  if (blocker?.code === 'RETRY_LIMIT') {
+    if (!overrideLimit) throw retryError(blocker.message, blocker.code);
+    db.prepare('UPDATE video_jobs SET max_attempts = ? WHERE id = ?').run(attempts + 1, jobId);
+    logJob(job.id, `operator allowed attempt ${attempts + 1} past the cap of ${blocker.cap}`);
+  }
   const failedStep = db.prepare("SELECT id, attempt FROM video_job_steps WHERE job_id = ? AND status != 'ok' ORDER BY id ASC LIMIT 1").get(jobId);
   if (failedStep) {
     db.prepare(`
@@ -1076,6 +1102,51 @@ export function retryJob(jobId) {
   if (job.video_row_id) updateVideoStatus(job.video_row_id, 'In progress');
   scheduleWorker();
   return { id: Number(jobId), status: 'queued' };
+}
+
+/**
+ * Run a finished, failed or canceled job again from one chosen step: that step
+ * and every step after it go back to pending, and what those steps produced
+ * last time is set aside so the chosen step starts from the output of the step
+ * before it. Operator only (the console); agents have no tool for it.
+ *
+ * An upload that already reached the channel is not uploaded again: its
+ * confirmed receipt makes the upload step reuse the existing video.
+ */
+export function rerunFromStep(jobId, stepId, { settleReceipt = null } = {}) {
+  const job = db.prepare('SELECT * FROM video_jobs WHERE id = ?').get(jobId);
+  if (!job) throw Object.assign(new Error(`Job not found: ${jobId}`), { code: 'NOT_FOUND', status: 404 });
+  if (job.video_record_id && db.prepare("SELECT 1 FROM video_records WHERE id = ? AND deleted_at != ''").get(job.video_record_id)) throw new Error('This video record was deleted and its jobs cannot be re-run.');
+  if (!['failed', 'canceled', 'done'].includes(job.status)) throw retryError('Wait until this job stops (or cancel it) before running a step again.', 'NOT_RETRYABLE');
+  const steps = db.prepare('SELECT * FROM video_job_steps WHERE job_id = ? ORDER BY id ASC').all(jobId);
+  const index = steps.findIndex((step) => step.id === Number(stepId));
+  if (index < 0) throw Object.assign(new Error(`Step ${stepId} is not part of job ${jobId}`), { code: 'NOT_FOUND', status: 404 });
+  let receipt = unsettledReceiptFrom(job, steps[index].id);
+  if (receipt && settleReceipt && Number(settleReceipt.id) === receipt.id) {
+    resolveReceipt(receipt.id, { action: settleReceipt.resolution, url: settleReceipt.url || '' });
+    logJob(job.id, `receipt #${receipt.id} settled by operator as ${settleReceipt.resolution}`);
+    receipt = unsettledReceiptFrom(job, steps[index].id);
+  }
+  if (receipt) throw retryError(`Upload attempt #${receipt.id} was sent but never confirmed. Say whether it reached ${receipt.destinationId} before running the upload again.`, 'RECEIPT_UNSETTLED', { receipt });
+  const chosen = steps[index];
+  const attempt = Math.max(...steps.map((step) => step.attempt || 1)) + 1;
+  const run = db.transaction(() => {
+    // Outputs of the chosen step's previous run, and of everything after it.
+    if (chosen.started_at) db.prepare("UPDATE video_assets SET superseded_at = ? WHERE job_id = ? AND created_at >= ? AND COALESCE(superseded_at, '') = ''").run(nowIso(), jobId, chosen.started_at);
+    db.prepare(`
+      UPDATE video_job_steps
+      SET status = 'pending', progress = 0, progress_note = ?, started_at = NULL, finished_at = NULL, next_eligible_at = '', defer_reason = ''
+      WHERE job_id = ? AND id >= ?
+    `).run(`Waiting: re-run from ${chosen.step}`, jobId, chosen.id);
+    db.prepare('UPDATE video_job_steps SET attempt = ? WHERE id = ?').run(attempt, chosen.id);
+    db.prepare("UPDATE video_jobs SET status = 'queued', current_step = '', cancel_requested = 0, error = '', max_attempts = MAX(COALESCE(max_attempts, 3), ?), updated_at = ? WHERE id = ?").run(attempt, nowIso(), jobId);
+  });
+  run();
+  logJob(job.id, `operator re-run from step ${chosen.id} (${chosen.step}), attempt ${attempt}`);
+  syncJobCatalog(job, 'queued');
+  if (job.video_row_id) updateVideoStatus(job.video_row_id, 'In progress');
+  scheduleWorker();
+  return { id: Number(jobId), status: 'queued', fromStep: chosen.step };
 }
 
 export function approveMetadata(jobId, patch = {}, actor = 'operator') {

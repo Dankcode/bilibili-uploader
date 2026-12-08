@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import styles from '../app/page.module.css';
 
 const empty = { channelId: '', videoId: '', text: '', scheduledFor: '' };
-export default function YouTubePosts() {
+export default function YouTubePosts({ embedded = false }) {
   const [posts, setPosts] = useState([]);
   const [videos, setVideos] = useState([]);
   const [draft, setDraft] = useState(empty);
@@ -25,12 +25,13 @@ export default function YouTubePosts() {
       const response = await fetch('/api/control/youtube/posts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
       if (input.action === 'generate') setDraft((d) => ({ ...d, text: data.text }));
-      else { setDraft(empty); await load(); setMessage(input.action === 'approve' ? 'Ready for an agent with computer-use MCP to post or schedule.' : 'Draft saved.'); }
+      else { setDraft(empty); await load(); setMessage(input.action === 'approve' ? 'Ready for the agent.' : 'Draft saved.'); }
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
-  return <section className={styles.opsPanel} aria-label="YouTube posts">
-    <div className={styles.cardHeader}><h3>YouTube posts</h3><button type="button" className={styles.buttonSecondary} onClick={() => load().catch((e) => setError(e.message))}>Refresh posts</button></div>
-    <p>Write a text post or generate one from a saved video. Approve the exact draft for GUI posting through your agent.</p>
+  // Inside a Section the title and description are already shown above; standalone it keeps its own header.
+  return <section className={embedded ? styles.postsEmbedded : styles.opsPanel} aria-label="YouTube posts">
+    {!embedded && <><div className={styles.cardHeader}><h3>YouTube posts</h3><button type="button" className={styles.buttonSecondary} onClick={() => load().catch((e) => setError(e.message))}>Refresh posts</button></div>
+    <p>Write a text post or generate one from a saved video. Approve the exact draft for GUI posting through your agent.</p></>}
     <form onSubmit={(e) => { e.preventDefault(); action({ ...draft, action: 'save', ifMatch: draft.updatedAt, scheduledFor: draft.scheduledFor ? new Date(draft.scheduledFor).toISOString() : '' }); }}>
       <div className={styles.formGridTwo}>
         <label className={styles.formField}><span>YouTube channel ID</span><input required pattern="UC[A-Za-z0-9_-]{22}" placeholder="UC…" value={draft.channelId} onChange={(e) => setDraft({ ...draft, channelId: e.target.value })} /></label>
@@ -46,7 +47,7 @@ export default function YouTubePosts() {
       <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{post.text}</p><small>{post.channelId}{post.scheduledFor ? ` · ${new Date(post.scheduledFor).toLocaleString()}` : ''}</small>
       {post.status === 'draft' && <div className={styles.modalActions}><button type="button" className={styles.buttonSecondary} disabled={busy} onClick={() => setDraft({ ...post, scheduledFor: post.scheduledFor ? new Date(new Date(post.scheduledFor).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,16) : '' })}>Edit</button><button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => action({ action: 'approve', id: post.id, ifMatch: post.updatedAt })}>Approve GUI posting</button></div>}
       {post.status === 'ready' && <p>Ask your agent: <code>Use the YouTube post skill to deliver approved post {post.id}.</code></p>}
-      {post.status === 'posting' && <p>Claimed by an agent. If interrupted, inspect YouTube before attempting another submission.</p>}
+      {post.status === 'posting' && <p>Agent is posting. If it stops, check YouTube first.</p>}
       {post.url && <a href={post.url} target="_blank" rel="noreferrer">Open saved post</a>}
     </div></li>)}</ul>
   </section>;

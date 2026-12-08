@@ -12,8 +12,11 @@
  * outlined = queued, dashed = held for budget, solid red = failed.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { errorHeadline } from './process/stepInfo';
 import styles from '../app/page.module.css';
 import YouTubePosts from './YouTubePosts';
+import Section from './ui/Section';
+import { ArrowRight } from 'lucide-react';
 
 function formatWhen(value) {
   if (!value) return '';
@@ -53,42 +56,27 @@ function BudgetMeter({ budget }) {
   </article>;
 }
 
-function ReceiptActions({ receipt, busy, onResolve }) {
-  const [url, setUrl] = useState('');
-  if (!['sent', 'claimed'].includes(receipt.state)) return null;
-  return <div className={styles.releaseResolve}>
-    <p>This attempt left the machine but was never confirmed. Check the channel, then settle it so a retry does the right thing.</p>
-    <div>
-      <input type="text" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Paste the video URL if it is on the channel" aria-label={`Video URL for receipt ${receipt.id}`} />
-      <button type="button" className={styles.buttonSecondary} disabled={busy || !url.trim()} title={url.trim() ? '' : 'Paste the video URL first'} onClick={() => onResolve(receipt.id, 'confirm', url)}>It uploaded</button>
-      <button type="button" className={styles.buttonSecondary} disabled={busy} onClick={() => onResolve(receipt.id, 'abandon')}>It never arrived</button>
-    </div>
-  </div>;
-}
-
 function StudioCard({ status }) {
-  return <article className={styles.releaseBudget} aria-label="Studio screen uploader">
-    <header><strong>Studio screen uploader</strong><span className={status.ok ? styles.releaseChipFilled : styles.releaseChipOutlined}>{status.ok ? 'Calibrated' : 'Not calibrated'}</span></header>
+  return <div className={styles.releaseStudio}>
     <p>
       {status.ok
-        ? `${status.ready.length} screen templates captured${status.channelCheck ? ', channel check on.' : '. Capture channel_badge so uploads refuse the wrong channel.'}`
-        : `Capture ${status.missingRequired.length} more screen template${status.missingRequired.length === 1 ? '' : 's'} on the upload machine before using the Studio method.`}
+        ? `${status.ready.length} screens captured${status.channelCheck ? ', channel check on.' : '. Add channel_badge to block wrong-channel uploads.'}`
+        : `Capture ${status.missingRequired.length} more screen${status.missingRequired.length === 1 ? '' : 's'} on the upload machine first.`}
     </p>
     {!status.ok && status.missingRequired.length > 0 && <small>Missing: {status.missingRequired.join(', ')}</small>}
-    <small>Capture or re-capture: <code>{status.calibrateCommand}</code></small>
-  </article>;
+    <small>Capture: <code>{status.calibrateCommand}</code></small>
+  </div>;
 }
 
 export default function PublishCenter() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const response = await fetch('/api/control/pipeline/release', { cache: 'no-store' });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Could not load the release layer');
+      if (!response.ok) throw new Error(payload.error || 'Publish data failed to load');
       setData(payload);
       setError('');
     } catch (failure) {
@@ -102,80 +90,89 @@ export default function PublishCenter() {
     return () => clearInterval(interval);
   }, [load]);
 
-  async function resolve(receiptId, resolution, url = '') {
-    setBusy(true);
-    try {
-      const response = await fetch('/api/control/pipeline/release', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'resolveReceipt', receiptId, resolution, url }),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Could not resolve the receipt');
-      await load();
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const held = (data?.queue || []).filter((item) => item.held);
   const waiting = (data?.queue || []).filter((item) => !item.held);
 
+  const open = (data?.receipts || []).filter((receipt) => ['sent', 'claimed'].includes(receipt.state));
+  const settled = (data?.receipts || []).filter((receipt) => !['sent', 'claimed'].includes(receipt.state));
+  const budgetSummary = data?.budgets?.length
+    ? data.budgets.map((budget) => `${budget.uploadsRemaining ?? '—'} left`).join(' · ')
+    : 'No API quota in use';
+  const receiptRow = (receipt) => {
+    const [chipClass, chipLabel] = RECEIPT_CHIP[receipt.state] || [styles.releaseChipOutlined, receipt.state];
+    return <li key={receipt.id}>
+      <span className={chipClass}>{chipLabel}</span>
+      <div>
+        <strong>{receipt.title || receipt.videoTitle || `Job ${receipt.jobId}`}</strong>
+        <small>
+          #{receipt.id} · job {receipt.jobId} · {receipt.sentAt ? `sent ${formatWhen(receipt.sentAt)}` : `created ${formatWhen(receipt.createdAt)}`}
+          {receipt.resolvedBy ? ` · settled by ${receipt.resolvedBy}` : ''}
+        </small>
+        {receipt.url && <small><a href={receipt.url} target="_blank" rel="noreferrer">{receipt.url}</a></small>}
+        {receipt.lastError && <small className={styles.releaseError} title={receipt.lastError}>{errorHeadline(receipt.lastError)}</small>}
+        {['sent', 'claimed'].includes(receipt.state) && (receipt.videoId
+          ? <a className={styles.receiptAnswerLink} href={`/videos/${receipt.videoId}`}>Open video <ArrowRight size={13} /></a>
+          : <small>Retry job {receipt.jobId} to answer.</small>)}
+      </div>
+    </li>;
+  };
+
+  // Ordered by urgency: what needs a decision first, reference material last.
   return <section className={styles.releaseView} aria-label="Publish">
-    <div className={styles.cardHeader}>
-      <h2>Publish</h2>
-      <button type="button" className={styles.buttonSecondary} onClick={load}>Refresh</button>
-    </div>
     {error && <p role="alert" className={styles.releaseError}>{error}</p>}
-    <YouTubePosts />
-    {!data && !error && <p>Loading release state…</p>}
+    {!data && !error && <p>Loading…</p>}
 
     {data && <>
-      <h3 className={styles.releaseHeading}>Budget</h3>
-      <div className={styles.releaseBudgets}>
-        {data.budgets.length
-          ? data.budgets.map((budget) => <BudgetMeter key={`${budget.destinationId}:${budget.accountRef}`} budget={budget} />)
-          : <p>No budgeted destinations. The guided Studio uploader does not use API quota.</p>}
-      </div>
+      {open.length > 0 && <Section id="publish.unconfirmed" attention title="Needs your answer"
+        description="Unconfirmed by YouTube. Press Retry on the video to answer."
+        summary={`${open.length} need you`} tone="warn">
+        <ul className={styles.releaseList}>{open.map(receiptRow)}</ul>
+      </Section>}
 
-      {data.studio && <StudioCard status={data.studio} />}
-
-      <h3 className={styles.releaseHeading}>Release queue <span>{held.length} held · {waiting.length} waiting</span></h3>
-      {!data.queue.length && <p>No upload steps are waiting.</p>}
-      <ul className={styles.releaseList}>
-        {[...held, ...waiting].map((item) => <li key={item.stepId}>
-          <span className={item.held ? styles.releaseChipHeld : styles.releaseChipOutlined}>{item.held ? 'Held' : item.status === 'review' ? 'In review' : 'Queued'}</span>
-          <div>
-            <strong>{item.title || `Job ${item.jobId}`}</strong>
-            <small>Job {item.jobId} · {item.destinationId} · attempt {item.attempt}</small>
-            {item.held && <small>{item.deferReason} Next eligible {formatWhen(item.nextEligibleAt)} ({relative(item.nextEligibleAt)}).</small>}
-          </div>
-        </li>)}
-      </ul>
-
-      <h3 className={styles.releaseHeading}>Receipts {data.needsAttention > 0 && <span className={styles.releaseChipAttention}>{data.needsAttention} need you</span>}</h3>
-      {!data.receipts.length && <p>No upload attempts recorded yet.</p>}
-      <ul className={styles.releaseList}>
-        {data.receipts.map((receipt) => {
-          const [chipClass, chipLabel] = RECEIPT_CHIP[receipt.state] || [styles.releaseChipOutlined, receipt.state];
-          return <li key={receipt.id}>
-            <span className={chipClass}>{chipLabel}</span>
+      <Section id="publish.queue" defaultOpen title="Release queue"
+        description="Ready or held uploads."
+        summary={data.queue.length ? `${held.length} held · ${waiting.length} waiting` : 'Empty'} tone={held.length ? 'warn' : ''}>
+        {!data.queue.length && <p className={styles.sectionEmpty}>Nothing waiting.</p>}
+        <ul className={styles.releaseList}>
+          {[...held, ...waiting].map((item) => <li key={item.stepId}>
+            <span className={item.held ? styles.releaseChipHeld : styles.releaseChipOutlined}>{item.held ? 'Held' : item.status === 'review' ? 'In review' : 'Queued'}</span>
             <div>
-              <strong>{receipt.title || receipt.videoTitle || `Job ${receipt.jobId}`}</strong>
-              <small>
-                Receipt #{receipt.id} · job {receipt.jobId} · {receipt.destinationId} · {receipt.units ? `${receipt.units} units · ` : ''}
-                {receipt.sentAt ? `sent ${formatWhen(receipt.sentAt)}` : `created ${formatWhen(receipt.createdAt)}`}
-                {receipt.resolvedBy ? ` · settled by ${receipt.resolvedBy}` : ''}
-              </small>
-              {receipt.url && <small><a href={receipt.url} target="_blank" rel="noreferrer">{receipt.url}</a></small>}
-              {receipt.lastError && <small className={styles.releaseError}>{receipt.lastError.slice(0, 300)}</small>}
-              <ReceiptActions receipt={receipt} busy={busy} onResolve={resolve} />
+              <strong>{item.title || `Job ${item.jobId}`}</strong>
+              <small>Job {item.jobId} · {item.destinationId} · attempt {item.attempt}</small>
+              {item.held && <small>{item.deferReason} Next eligible {formatWhen(item.nextEligibleAt)} ({relative(item.nextEligibleAt)}).</small>}
             </div>
-          </li>;
-        })}
-      </ul>
+          </li>)}
+        </ul>
+      </Section>
+
+      <Section id="publish.budget" title="Upload budget"
+        description="API quota left today."
+        summary={budgetSummary} tone={data.budgets.some((budget) => budget.uploadsRemaining === 0) ? 'danger' : 'ok'}>
+        <div className={styles.releaseBudgets}>
+          {data.budgets.length
+            ? data.budgets.map((budget) => <BudgetMeter key={`${budget.destinationId}:${budget.accountRef}`} budget={budget} />)
+            : <p className={styles.sectionEmpty}>No budgets.</p>}
+        </div>
+      </Section>
+
+      {data.studio && <Section id="publish.studio" title="Studio screen uploader"
+        description="Screen-driven uploads."
+        summary={data.studio.ok ? 'Calibrated' : `${data.studio.missingRequired.length} screens missing`} tone={data.studio.ok ? 'ok' : 'warn'}>
+        <StudioCard status={data.studio} />
+      </Section>}
+
+      <Section id="publish.history" title="Upload history"
+        description="Past upload attempts."
+        summary={`${settled.length} recorded`}>
+        {!settled.length && <p className={styles.sectionEmpty}>None yet.</p>}
+        <ul className={styles.releaseList}>{settled.map(receiptRow)}</ul>
+      </Section>
+
+      <Section id="publish.posts" title="Community posts"
+        description="Draft and approve posts."
+        actions={<button type="button" className={styles.buttonSecondary} onClick={load}>Refresh</button>}>
+        <YouTubePosts embedded />
+      </Section>
     </>}
   </section>;
 }

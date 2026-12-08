@@ -1,0 +1,16 @@
+[Unit]
+Description=Video Operations failed-job watcher (hands new failures to Hermes over the VideoOps MCP)
+After=network-online.target video-ops-web.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Run as the account that owns the Hermes install (~/.hermes) and its Codex login.
+User=oldlaptop
+WorkingDirectory=/srv/bilibili-uploader
+EnvironmentFile=-/srv/bilibili-uploader/config/agent-watch.env
+Environment=VIDEO_AGENT_BASE_URL=http://127.0.0.1:4455
+Environment=VIDEO_WATCH_STATE_DIR=/srv/bilibili-uploader/video-work/agent-watch
+ExecStart=/usr/bin/node /srv/bilibili-uploader/scripts/agent/watch_failed_jobs.mjs
+TimeoutStartSec=40min
+UMask=0077

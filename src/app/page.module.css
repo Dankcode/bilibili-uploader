@@ -4056,3 +4056,64 @@ details.connectionRow:not([open]) .connectionDetails {
 .categoryContextActions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .categoryContextActions small { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
 .categoryContextActions button { flex-shrink: 0; }
+
+/* ── Collapsible sections (components/ui/Section.js) ───────────────────── */
+.section { border: 1px solid var(--border); background: var(--surface); }
+.section + .section { margin-top: var(--sp-3); }
+.sectionAttention { border-color: rgba(230, 182, 92, 0.55); }
+.sectionSummary {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); cursor: pointer; list-style: none; user-select: none;
+}
+.sectionSummary::-webkit-details-marker { display: none; }
+.sectionSummary:hover { background: var(--surface-2); }
+.sectionSummary:focus-visible { outline: none; box-shadow: inset var(--ring); }
+.sectionChevron { color: var(--text-faint); transition: transform 140ms ease; }
+.section[open] > .sectionSummary .sectionChevron { transform: rotate(90deg); color: var(--accent); }
+.sectionHeading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sectionHeading strong { font-size: var(--fs-md); font-weight: 600; color: var(--text); }
+.sectionHeading small { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.4; }
+.sectionMeta { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); border: 1px solid var(--border-strong); padding: 3px 8px; white-space: nowrap; }
+.sectionMeta_ok { color: var(--ok); border-color: rgba(114, 214, 160, 0.35); }
+.sectionMeta_warn { color: var(--warn); border-color: rgba(230, 182, 92, 0.45); background: var(--warn-soft); }
+.sectionMeta_danger { color: var(--danger); border-color: rgba(239, 125, 104, 0.45); background: var(--danger-soft); }
+.section[open] > .sectionSummary { border-bottom: 1px solid var(--border); }
+.sectionBody { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+.sectionActions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+.sectionEmpty { color: var(--text-faint); font-size: var(--fs-sm); margin: 0; }
+.releaseStudio { display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-sm); }
+.releaseStudio small { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.6; overflow-wrap: anywhere; }
+.postsEmbedded { display: flex; flex-direction: column; gap: var(--sp-3); }
+.postsEmbedded form { display: flex; flex-direction: column; gap: var(--sp-3); }
+
+/* ── Step inspector ─────────────────────────────────────────────────────── */
+.inspectorStatus { margin: var(--sp-3) 0 0; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ok); text-transform: uppercase; letter-spacing: 0.04em; }
+.inspectorStatusFailed { color: var(--danger); }
+.inspectorPurpose { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; }
+.inspectorError { margin: var(--sp-3) 0 0; padding: var(--sp-2) var(--sp-3); border-left: 2px solid var(--danger); background: var(--danger-soft); color: var(--text); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.nodeInspector .section { margin-top: var(--sp-3); }
+.nodeInspector .sectionBody { padding: var(--sp-3); }
+.rerunPanel { margin-top: var(--sp-4); padding: var(--sp-3); border: 1px solid var(--accent-border); background: var(--accent-soft); display: flex; flex-direction: column; gap: var(--sp-3); }
+.rerunPanel strong { font-size: var(--fs-md); }
+.rerunPanel p { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.45; }
+.rerunSteps { font-family: var(--font-mono); font-size: var(--fs-xs) !important; }
+.rerunSteps b { color: var(--accent); font-weight: 600; }
+.rerunNote { color: var(--ok) !important; }
+.rerunNote a { color: inherit; }
+.rerunReceipt { display: flex; flex-direction: column; gap: var(--sp-2); border-top: 1px solid var(--accent-border); padding-top: var(--sp-3); }
+.rerunButtons { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.processDetail > .section { margin: var(--sp-4) var(--sp-5) 0; }
+.processCanvasPanel > .section { margin-top: var(--sp-4); }
+.processCanvasPanel .section .mediaHistory { margin: calc(-1 * var(--sp-4)); border: 0; }
+
+/* ── "Did the last upload reach YouTube?" window ───────────────────────── */
+.receiptDialog { max-width: 560px; display: flex; flex-direction: column; gap: var(--sp-3); }
+.receiptDialogLink { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-2); font-size: var(--fs-sm); width: fit-content; }
+.receiptDialogChoice { display: flex; flex-direction: column; gap: 4px; padding: var(--sp-3); border: 1px solid var(--border); background: var(--surface-2); }
+.receiptDialogChoice strong { font-size: var(--fs-md); }
+.receiptDialogChoice small { color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.45; }
+.receiptDialogRow { display: flex; gap: var(--sp-2); margin-top: var(--sp-2); }
+.receiptDialogRow .input { flex: 1; min-width: 0; }
+.retryAttentionDot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); display: inline-block; }
+.receiptAnswerLink { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--warn); font-size: var(--fs-sm); font-weight: 600; }
+.receiptDialog .fieldHint { font-size: var(--fs-sm); line-height: 1.5; color: var(--text-muted); }

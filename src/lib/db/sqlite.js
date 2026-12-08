@@ -573,6 +573,9 @@ export function initDB() {
   addColumnIfMissing('video_jobs', 'heartbeat_at', "TEXT DEFAULT ''");
   addColumnIfMissing('video_jobs', 'worker_id', "TEXT DEFAULT ''");
   addColumnIfMissing('video_jobs', 'max_attempts', 'INTEGER DEFAULT 3');
+  // Set when an operator re-runs from an earlier step: the asset came from a run
+  // that is being replaced, so it must not feed the next step.
+  addColumnIfMissing('video_assets', 'superseded_at', "TEXT DEFAULT ''");
   addColumnIfMissing('video_jobs', 'agent_principal', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing('video_jobs', 'metadata_approved_by', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing('video_jobs', 'cancel_requested', 'INTEGER NOT NULL DEFAULT 0');

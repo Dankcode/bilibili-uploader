@@ -8,7 +8,7 @@ import Ajv from 'ajv';
 import db from '../db/sqlite.js';
 import { operations } from './contract.js';
 import { bridgeConfig, equalSecret } from './auth.js';
-import { approveCorrections, approveMetadata, createJobBatch, validateJobInput, retryJob, cancelJob, listAgentRequests, submitAgentTranslation } from '../pipeline/pipeline.js';
+import { approveCorrections, approveMetadata, createJobBatch, validateJobInput, retryJob, retryBlocker, cancelJob, listAgentRequests, submitAgentTranslation } from '../pipeline/pipeline.js';
 import { SOURCES, PROCESSORS, UPLOADERS, validateProcessorChain } from '../pipeline/registry.js';
 import { getPreset, savePreset } from '../pipeline/presets.js';
 import { listConnections } from '../pipeline/connections.js';
@@ -309,6 +309,9 @@ function proposeMetadata(job, raw, principal) {
 }
 function retry(job, input, principal) {
   if (db.prepare("SELECT id FROM video_publications WHERE job_id = ? AND status = 'published' LIMIT 1").get(job.id)) throw new AgentError('PRECONDITION_FAILED', 'This job already published a video; an operator must investigate before retrying', 409);
+  // Agents never settle receipts or go past the cap: both are the owner's call.
+  const blocker = retryBlocker(job);
+  if (blocker) throw new AgentError('PRECONDITION_FAILED', `${blocker.message} This needs the owner in the console.`, 409);
   if (job.uploader_id) {
     const options = parse(job.options_json);
     options.metadata = { ...options.metadata, reviewMetadata: false };

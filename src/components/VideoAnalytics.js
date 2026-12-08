@@ -70,7 +70,7 @@ export default function VideoAnalytics({ refreshKey = 0 }) {
           </div>
         </section>
         <section className={styles.opsPanel}>
-          <div className={styles.opsPanelHeader}><div><span className={styles.eyebrow}>Conversion view</span><h2>Funnel</h2></div></div>
+          <div className={styles.opsPanelHeader}><div><h2>Funnel</h2></div></div>
           <div className={styles.funnelList}>
             {[
               ['Impressions', data.totals?.impressions || 0],
@@ -83,18 +83,18 @@ export default function VideoAnalytics({ refreshKey = 0 }) {
       </div>
 
       <section className={styles.opsPanel}>
-        <div className={styles.opsPanelHeader}><div><span className={styles.eyebrow}>Latest platform snapshots</span><h2>Video performance</h2></div></div>
+        <div className={styles.opsPanelHeader}><div><h2>Video performance</h2></div></div>
         <div className={styles.opsTableWrap}><table className={styles.opsTable}><thead><tr><th>Video</th><th>Platform</th><th>Views</th><th>Engagement</th><th>Watch time</th><th>Conversions</th><th>Captured</th><th /></tr></thead><tbody>
           {(data.videos || []).map((video) => {
             const engagements = Number(video.likes || 0) + Number(video.comments || 0) + Number(video.shares || 0);
             return <tr key={`${video.id}-${video.publicationId}`}><td><strong>{video.title}</strong><span>{video.campaign || 'Unassigned'}</span></td><td>{video.platformId}{video.youtubeAuthorization && <span>{video.youtubeAuthorization.channelTitle || video.youtubeAuthorization.emailAddress}</span>}</td><td>{compact.format(video.views)}</td><td>{video.views ? `${((engagements / video.views) * 100).toFixed(2)}%` : '0%'}</td><td>{compact.format((video.watchTimeSeconds || 0) / 3600)}h</td><td>{compact.format(video.conversions)}</td><td>{video.capturedAt ? new Date(video.capturedAt).toLocaleDateString() : 'No snapshot'}</td><td><button type="button" className={styles.iconButton} onClick={() => setEditing({ publicationId: video.publicationId, title: video.title, metrics: { views: video.views, impressions: video.impressions, watchTimeSeconds: video.watchTimeSeconds, likes: video.likes, comments: video.comments, shares: video.shares, clicks: video.clicks, conversions: video.conversions } })} title="Add metric snapshot" aria-label={`Add metrics for ${video.title}`}><Plus size={15} /></button></td></tr>;
           })}
-          {!data.videos?.length && <tr><td colSpan="8"><div className={styles.emptyTable}>{loading ? 'Loading analytics...' : 'Published videos will appear here.'}</div></td></tr>}
+          {!data.videos?.length && <tr><td colSpan="8"><div className={styles.emptyTable}>{loading ? 'Loading analytics...' : 'No published videos yet.'}</div></td></tr>}
         </tbody></table></div>
       </section>
 
       {editing && <div className={styles.modalOverlay} onMouseDown={(event) => event.target === event.currentTarget && setEditing(null)}><form className={styles.recordModal} onSubmit={saveSnapshot}>
-        <div className={styles.modalTitleRow}><div><span className={styles.eyebrow}>Performance snapshot</span><h2>{editing.title}</h2></div><button type="button" className={styles.iconButton} onClick={() => setEditing(null)} title="Close" aria-label="Close"><X size={17} /></button></div>
+        <div className={styles.modalTitleRow}><div><h2>{editing.title}</h2></div><button type="button" className={styles.iconButton} onClick={() => setEditing(null)} title="Close" aria-label="Close"><X size={17} /></button></div>
         <div className={styles.metricsForm}>{['views', 'impressions', 'watchTimeSeconds', 'likes', 'comments', 'shares', 'clicks', 'conversions'].map((key) => <label className={styles.formField} key={key}><span>{key.replace(/([A-Z])/g, ' $1')}</span><input type="number" min="0" step={key === 'watchTimeSeconds' ? '0.1' : '1'} value={editing.metrics[key] || 0} onChange={(event) => setEditing({ ...editing, metrics: { ...editing.metrics, [key]: Number(event.target.value) } })} /></label>)}</div>
         <div className={styles.modalActions}><button type="button" className={styles.buttonSecondary} onClick={() => setEditing(null)}>Cancel</button><button type="submit" className={styles.buttonPrimary}>Save snapshot</button></div>
       </form></div>}

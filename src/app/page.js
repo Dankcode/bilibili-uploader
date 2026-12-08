@@ -21,12 +21,12 @@ const NAV_GROUPS = [
   {
     label: 'Workspace',
     items: [
-      ['overview', 'Overview', LayoutDashboard, 'Monitor automation health, active work, and upcoming publishing.'],
-      ['library', 'Manage Automated Tasks', Library, 'Review, edit, and track every saved automation task.'],
-      ['automation', 'Create New Automations', Workflow, 'Choose sources, set the cadence, and create a new automated run.'],
-      ['publish', 'Publish', Send, 'Upload budgets, held uploads, and upload receipts.'],
-      ['analytics', 'Analytics', BarChart3, 'Review performance for videos that have been published.'],
-      ['mail', 'Mail', Inbox, 'Review platform notices and Gmail tracking events.'],
+      ['overview', 'Overview', LayoutDashboard, 'Health, active work, next uploads.'],
+      ['library', 'Manage Automated Tasks', Library, 'Every task and its runs.'],
+      ['automation', 'Create New Automations', Workflow, 'Pick videos, set a schedule.'],
+      ['publish', 'Publish', Send, 'Uploads, budget, receipts.'],
+      ['analytics', 'Analytics', BarChart3, 'How published videos perform.'],
+      ['mail', 'Mail', Inbox, 'Platform notices.'],
     ],
   },
   {
@@ -35,23 +35,14 @@ const NAV_GROUPS = [
       ['connections', 'Connections', PlugZap, 'Authorize providers and YouTube channels.'],
       ['runtime', 'Runtime', Server, 'Configure database location, backend API, and worker.'],
       ['diagnostics', 'Diagnostics', Stethoscope, 'Run system checks and inspect configuration.'],
-      ['agent', 'MCP activity', Workflow, 'Inspect agent changes and human publishing approvals.'],
+      ['agent', 'MCP activity', Workflow, 'What agents changed.'],
     ],
   },
 ];
 
-const VIEW_META = {
-  overview: ['Operations', 'Live workspace'],
-  library: ['Manage Automated Tasks', 'Saved tasks and their run history'],
-  automation: ['Create New Automations', 'Sources, cadence, and AI publishing setup'],
-  publish: ['Publish', 'Budgets, release queue, and upload receipts'],
-  analytics: ['Analytics', 'Platform performance'],
-  mail: ['Mail', 'Tracking inbox'],
-  connections: ['Connections', 'Accounts and provider credentials'],
-  runtime: ['Runtime', 'Database, API, and worker topology'],
-  diagnostics: ['Diagnostics', 'System checks'],
-  agent: ['MCP activity', 'Agent bridge and saved action history'],
-};
+// One source for every view's name and one-line purpose: the sidebar tooltip
+// and the top bar both read it, so the two never drift apart or repeat.
+const VIEW_META = Object.fromEntries(NAV_GROUPS.flatMap((group) => group.items.map(([id, label, , hint]) => [id, [label, hint]])));
 
 export default function Dashboard() {
   const [activeView, setActiveView] = useState('overview');

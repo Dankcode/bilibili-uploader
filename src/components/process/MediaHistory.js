@@ -1,6 +1,7 @@
 'use client';
 
 import { describeDimensions, describeSourceSelection, describeSourceMatch, formatBitrate, formatMediaSize, versionLabel } from '../../lib/media/quality';
+import Section from '../ui/Section';
 import styles from '../../app/page.module.css';
 
 function details(version) {
@@ -30,8 +31,9 @@ export default function MediaHistory({ versions = [], currentVersionId }) {
   const source = [...versions].reverse().find((version) => version.kind === 'original');
   const current = versions.find((version) => String(version.id) === String(currentVersionId)) || null;
   const selection = describeSourceSelection(source?.validation?.streamSelection);
-  return <section className={styles.mediaHistory} aria-label="Video quality and changes">
-    <div className={styles.mediaHistoryHeader}><div><span className={styles.eyebrow}>Video quality</span><h2>Download and changes</h2></div><span>Measured from saved media</span></div>
+  const summary = versions.length ? `${versions.length} version${versions.length === 1 ? '' : 's'}${current ? ` · current: ${versionLabel(current.kind)}` : ''}` : 'None yet';
+  return <Section id="process.quality" title="Versions" description="Source, edits, and the upload version." summary={summary}>
+    <div className={styles.mediaHistory} aria-label="Video quality and changes">
     <div className={styles.mediaQualityGrid}>
       <div><span>Downloaded source</span><strong>{details(source)}</strong>{selection ? <small>{selection}</small> : null}</div>
       <div><span>Current version</span><strong>{details(current)}</strong>{current ? <small>{versionLabel(current.kind)}{current.kind !== 'original' ? ` · ${describeSourceMatch(current.validation)}` : ''}</small> : null}</div>
@@ -45,6 +47,7 @@ export default function MediaHistory({ versions = [], currentVersionId }) {
         <EditorReport report={version.validation?.report} />
       </div>
       <time dateTime={version.createdAt}>{version.createdAt ? new Date(version.createdAt).toLocaleString() : ''}</time>
-    </li>)}</ol> : <p className={styles.mediaHistoryEmpty}>Quality and saved changes will appear after the download is validated.</p>}
-  </section>;
+    </li>)}</ol> : <p className={styles.mediaHistoryEmpty}>Appears after download.</p>}
+    </div>
+  </Section>;
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import path from 'path';
 import db from '../db/sqlite.js';
 import { graphFromJob, graphFromPreset } from '../pipeline/graph.js';
+import { confirmedUpload, retryBlocker, unsettledReceiptFrom } from '../pipeline/retryPolicy.js';
 
 const VIDEO_STATUSES = new Set([
   'draft', 'queued', 'processing', 'review', 'scheduled', 'submitted', 'published', 'completed', 'failed', 'canceled',
@@ -88,6 +89,15 @@ export function getVideoProcessGraph(videoId) {
   const steps = job ? db.prepare('SELECT * FROM video_job_steps WHERE job_id = ? ORDER BY id ASC').all(job.id) : [];
   const assets = job ? db.prepare('SELECT * FROM video_assets WHERE job_id = ? ORDER BY id ASC').all(job.id) : [];
   const graph = job ? graphFromJob({ ...job, steps, assets }) : graphFromPreset(video.presetId, { sourceId: video.sourceType });
+  if (job) {
+    // What "run again from here" would meet at each step, so the inspector can
+    // say it before the click: an upload already on the channel is reused, and
+    // an unconfirmed one must be settled first.
+    for (const node of graph.nodes) {
+      if (node.role === 'uploader') node.uploaded = confirmedUpload(job.id, node.stepId);
+      node.rerunReceipt = unsettledReceiptFrom(job, node.stepId);
+    }
+  }
   const versions = db.prepare('SELECT * FROM video_versions WHERE video_id = ? ORDER BY created_at DESC, id DESC').all(video.id).map((row) => ({
     id: row.id, kind: row.kind, duration: row.duration_seconds, width: row.width, height: row.height,
     jobId: row.job_id, fps: row.fps, bytes: row.bytes, mimeType: row.mime_type,
@@ -148,6 +158,10 @@ export function getVideoProcessGraph(videoId) {
     batchSiblings,
     capabilities: {
       canRetry: ['failed', 'canceled'].includes(job?.status),
+      // Why a plain Retry would fail, so the console can offer the right step
+      // (settle the receipt, or allow one more attempt) instead of a dead button.
+      retryBlocker: job ? retryBlocker(job.id) : null,
+      canRerun: ['failed', 'canceled', 'done'].includes(job?.status),
       canCancel: ['queued', 'running', 'review'].includes(job?.status),
       canApproveMetadata: job?.status === 'review' && job?.current_step === 'review:metadata',
       canApproveCorrections: job?.status === 'review' && job?.current_step === 'review:corrections',

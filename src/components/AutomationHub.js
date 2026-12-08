@@ -8,6 +8,7 @@ import DouyinImporter from './DouyinImporter';
 import GenerateStudio from './GenerateStudio';
 import PipelineDashboard from './PipelineDashboard';
 import PublishTarget from './PublishTarget';
+import Section from './ui/Section';
 import styles from '../app/page.module.css';
 
 const SCHEDULE_INTERVALS = [1, 2, 3, 4, 5, 7, 10, 14, 30];
@@ -361,7 +362,7 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
         }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Could not save Bilibili review changes');
+      if (!response.ok) throw new Error(payload.error || 'Changes not saved');
       replaceReviewVideo(payload.video);
     } catch (saveError) {
       setError(saveError.message);
@@ -390,7 +391,7 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
     bilibiliReview.filter(canAutomateScrapedVideo).forEach((item, index) => {
       editReviewVideo(item, { scheduledFor: defaultScheduleForRow(designatedDate, index, intervalDays), scheduleDays: [] }, true);
     });
-    setNotice(`Scheduled selected videos every ${intervalDays} day${intervalDays === 1 ? '' : 's'}. You can still override an individual row.`);
+    setNotice(`Scheduled every ${intervalDays} day${intervalDays === 1 ? '' : 's'}. Rows can still be changed.`);
   }
 
   async function testAiPreview(video) {
@@ -406,7 +407,7 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
         }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Could not test the AI title, description, and tags');
+      if (!response.ok) throw new Error(payload.error || 'AI test failed');
       replaceReviewVideo(payload.video);
       setNotice(`AI test run is ready for “${video.sourceTitle || video.title}”. Review it before applying.`);
     } catch (previewError) {
@@ -424,7 +425,7 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
       description: preview.description || video.description,
       tags: preview.tags?.length ? preview.tags : video.tags,
     }, true);
-    setNotice('Applied the AI test result to the editable publishing fields.');
+    setNotice('AI result applied.');
   }
 
   async function loadSavedBilibiliReview(query = '') {
@@ -437,7 +438,7 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
         if (query.trim()) params.set('query', query.trim());
         const response = await fetch(`/api/control/operations/bilibili-scrapes?${params.toString()}`, { cache: 'no-store' });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || 'Could not load the saved Bilibili catalog');
+        if (!response.ok) throw new Error(payload.error || 'Bilibili list failed to load');
         return payload.videos || [];
       }));
       const videos = responses.flat().filter((item, index, list) => list.findIndex((candidate) => candidate.creatorId === item.creatorId && candidate.bvid === item.bvid) === index);
@@ -546,7 +547,7 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
         }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Could not queue automation batch');
+      if (!response.ok) throw new Error(payload.error || 'Could not queue');
       setNotice(`${payload.batch.totalItems} videos queued and automation started.`);
       setSourceText('');
       setUploads([]);
@@ -602,6 +603,14 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
                 <button type="button" className={styles.editBtn} disabled={catalogLoading} onClick={() => loadSavedBilibiliReview(catalogQuery)}>{catalogLoading ? 'Loading…' : 'Reload SQL'}</button>
               </div>
               <div className={styles.catalogCommandActions}>
+                <span className={styles.catalogSelectionMeta}><strong>{bilibiliReview.filter(canAutomateScrapedVideo).length}</strong> selected · {catalogSummary.loadedCount} SQL rows</span>
+                <button type="button" className={styles.buttonPrimary} disabled={!sourceItems.length} onClick={() => setPlannerStep('automation')}>Next: configure <ChevronRight size={14} /></button>
+              </div>
+            </div>
+            <Section id="automation.listTools" title="Schedule and filters"
+              description="Schedule, filters, metadata style."
+              summary={`Every ${scheduleEveryDays} day${scheduleEveryDays === 1 ? '' : 's'}${designatedDate ? ` from ${new Date(designatedDate).toLocaleDateString()}` : ''}`}>
+              <div className={styles.catalogCommandActions}>
                 <label className={styles.compactCommandField}><span>First date</span><input type="datetime-local" value={designatedDate} onChange={(event) => setDesignatedDate(event.target.value)} /></label>
                 <label className={styles.compactCommandField}><span>Cadence</span><select value={scheduleEveryDays} onChange={(event) => {
                   const intervalDays = Math.max(1, Number(event.target.value) || 1);
@@ -609,17 +618,15 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
                   applyAutoDates(intervalDays);
                 }}>{SCHEDULE_INTERVALS.map((days) => <option key={days} value={days}>Every {days} day{days === 1 ? '' : 's'}</option>)}</select></label>
                 <button type="button" className={styles.editBtn} onClick={() => applyAutoDates()}>Apply dates</button>
-                <span className={styles.catalogSelectionMeta}><strong>{bilibiliReview.filter(canAutomateScrapedVideo).length}</strong> selected · {catalogSummary.loadedCount} SQL rows</span>
                 <button type="button" className={styles.editBtn} onClick={() => setShowUploaded((value) => !value)}>{showUploaded ? 'Hide uploaded' : `Show uploaded${catalogSummary.uploadedCount ? ` (${catalogSummary.uploadedCount})` : ''}`}</button>
                 <button type="button" className={styles.editBtn} onClick={() => setCatalogSearchOpen((open) => !open)} aria-expanded={catalogSearchOpen}><Search size={13} /> {catalogSearchOpen ? 'Hide search' : 'Search'}</button>
                 <button type="button" className={styles.editBtn} onClick={openMetadataStyle} title="Saved prompt for titles, descriptions and tags">Metadata style</button>
                 <button type="button" className={styles.editBtn} onClick={() => selectReviewRows(true)}>Select ready</button>
                 <button type="button" className={styles.editBtn} onClick={() => selectReviewRows(false)}>Clear selection</button>
-                <button type="button" className={styles.buttonPrimary} disabled={!sourceItems.length} onClick={() => setPlannerStep('automation')}>Next: configure <ChevronRight size={14} /></button>
               </div>
-            </div>
+            </Section>
             {catalogSearchOpen && <div className={styles.catalogSearchRow}><label className={styles.catalogSearch}><Search size={14} /><input value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Filter loaded catalog or search saved SQL" onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); loadSavedBilibiliReview(catalogQuery); } }} autoFocus /></label><button type="button" className={styles.editBtn} disabled={catalogLoading || !catalogQuery.trim()} onClick={() => loadSavedBilibiliReview(catalogQuery)}>Search SQL</button></div>}
-            {resolving && <div className={styles.scrapeLoading} role="status"><LoaderCircle size={20} className={styles.spin} /><div><strong>Scraping creator uploads</strong><span>Saving each available page, then opening the catalog for review.</span></div></div>}
+            {resolving && <div className={styles.scrapeLoading} role="status"><LoaderCircle size={20} className={styles.spin} /><div><strong>Scraping creator uploads</strong><span>Saving pages, then opening the list.</span></div></div>}
             {bilibiliReview.length > 0 && <div className={styles.catalogReviewBody}>
               <div className={styles.catalogInfoLine}><span>{catalogSummary.uploadedCount ? `${catalogSummary.uploadedCount} already uploaded and omitted from this automation.` : 'SQL catalog checked against upload history.'}</span><span>{visibleBilibiliReview.length} visible · dates follow the selected cadence</span></div>
               <div className={styles.scrapeReviewTableWrap}>
@@ -662,7 +669,7 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
             {sourceType === 'localFile' && <div className={styles.dropZone} role="button" tabIndex="0" onClick={() => fileInput.current?.click()} onKeyDown={(event) => (event.key === 'Enter' || event.key === ' ') && fileInput.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); uploadFiles(event.dataTransfer.files); }}><UploadCloud size={24} /><strong>{uploading.active ? `Importing ${uploading.complete} of ${uploading.total}` : 'Drop video files or choose from disk'}</strong><span>MP4, MOV, MKV, WebM, or M4V</span><input ref={fileInput} type="file" accept="video/*,.mkv,.m4v" multiple hidden onChange={(event) => uploadFiles(event.target.files)} /></div>}
             <label className={styles.formField}><span>{sourceType === 'localFile' ? 'Server paths' : 'Video URLs'} · one per line</span><textarea rows="5" value={sourceText} onChange={(event) => setSourceText(event.target.value)} placeholder={sourceType === 'localFile' ? '/absolute/path/video-01.mp4' : 'https://...'} /></label>
             {uploads.length > 0 && <div className={styles.uploadList}>{uploads.map((item, index) => <div key={item.path}><FileVideo size={14} /><span>{item.name}</span><small>{item.probe.width}x{item.probe.height}</small><button type="button" onClick={() => setUploads((current) => current.filter((_, itemIndex) => itemIndex !== index))} title="Remove imported video" aria-label={`Remove ${item.name}`}><X size={14} /></button></div>)}</div>}
-            <div className={styles.operationRow}><span className={styles.connectionMeta}>Choose your sources before configuring automation and delivery.</span><button type="button" className={styles.buttonPrimary} disabled={!sourceItems.length} onClick={() => setPlannerStep('automation')}>Next: configure automation <ChevronRight size={14} /></button></div>
+            <div className={styles.operationRow}><span className={styles.connectionMeta}>Pick videos first.</span><button type="button" className={styles.buttonPrimary} disabled={!sourceItems.length} onClick={() => setPlannerStep('automation')}>Next: configure automation <ChevronRight size={14} /></button></div>
           </section>}
 
           {plannerStep === 'automation' && <section className={styles.opsPanel}>
@@ -675,7 +682,7 @@ export default function AutomationHub({ onQueued, youtubeAuthorizations = [] }) 
               <label className={styles.formField}><span>Source language</span><select value={language} onChange={(event) => setLanguage(event.target.value)}><option value="auto">Auto detect</option><option value="en">English</option><option value="zh">Chinese</option></select></label>
               <label className={styles.formField}><span>Video processing</span><select value={editorMode} onChange={(event) => setEditorMode(event.target.value)}><option value="localize">Translate and render</option><option value="render">Render source video</option></select></label>
             </div>
-            {steps.videoEditor && <p className={styles.muted}>Video creation runs in video-automation. Configure models and edit projects there; finished videos return here for publishing.</p>}
+            {steps.videoEditor && <p className={styles.muted}>Editing runs in video-automation; finished videos come back here.</p>}
           </section>}
         </div>
 
