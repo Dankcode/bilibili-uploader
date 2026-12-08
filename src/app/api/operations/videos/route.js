@@ -9,6 +9,7 @@ async function handleGET(request) {
     return NextResponse.json(listVideoOperations({
       status: params.get('status') || '',
       query: params.get('query') || '',
+      channel: params.get('channel') || '',
       limit: params.get('limit') || 50,
       offset: params.get('offset') || 0,
     }));

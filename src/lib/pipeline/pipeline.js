@@ -40,6 +40,7 @@ import { AGENT_INPUT_CODE, notifyAgent } from './agentInput.js';
 import { releaseUpload } from '../release/publish.js';
 import { resolveReceipt } from '../release/service.js';
 import { retryBlocker, unsettledReceiptFrom } from './retryPolicy.js';
+import { classifyFailure } from '../operations/attention.js';
 import { UPLOAD_METHODS, methodNeedsAuthorization, normalizeUploadMethod } from '../youtube/uploadMethod.js';
 
 const SOURCE_ADAPTERS = {
@@ -845,6 +846,7 @@ export async function runNextQueuedJob() {
     }
     db.prepare('UPDATE video_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?').run(status, error.message, nowIso(), job.id);
     syncJobCatalog(job, status);
+    if (status === 'failed') pingHermesAboutFailure(job.id);
     if (job.video_record_id) emitMailEvent({ videoId: job.video_record_id, jobId: job.id, eventKind: `job.${status}`, payload: { videoTitle: db.prepare('SELECT title FROM video_records WHERE id=?').get(job.video_record_id)?.title || '', error: error.message } });
     if (status === 'canceled') {
       logJob(job.id, `canceled after ${Date.now() - jobStartedAtMs} ms`);
@@ -1062,6 +1064,21 @@ export { retryBlocker };
 
 function retryError(message, code, extra = {}) {
   return Object.assign(new Error(message), { code, status: 409, ...extra });
+}
+
+/**
+ * Wake Hermes right away when a failure is one it should fix, instead of waiting
+ * for the watcher's next tick. Best effort: the watcher still picks it up.
+ */
+function pingHermesAboutFailure(jobId) {
+  try {
+    const job = db.prepare('SELECT * FROM video_jobs WHERE id = ?').get(jobId);
+    if (!job || classifyFailure(job).owner !== 'hermes') return;
+    notifyAgent({ event: 'job_failed', jobId: job.id, videoId: job.video_record_id || '', step: job.current_step, mcpTool: 'get_job', error: String(job.error || '').slice(0, 2000), consoleUrl: job.video_record_id ? `/videos/${job.video_record_id}` : '' })
+      .catch(() => {});
+  } catch (error) {
+    console.error('[Pipeline] Could not notify Hermes:', error.message);
+  }
 }
 
 /**

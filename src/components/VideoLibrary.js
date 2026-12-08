@@ -1,13 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import LibraryUpload from './LibraryUpload';
 import {
   ChevronLeft, ChevronRight, Edit3, ExternalLink,
   RefreshCw, RotateCcw, Search, StopCircle, Trash2, X,
 } from 'lucide-react';
 import { errorHeadline } from './process/stepInfo';
+import ChannelTag from './ui/ChannelTag';
 import styles from '../app/page.module.css';
 
 const number = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -32,6 +32,8 @@ export default function VideoLibrary({ refreshKey = 0 }) {
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [status, setStatus] = useState('');
+  const [channel, setChannel] = useState('');
+  const [channelOptions, setChannelOptions] = useState([]);
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState({ videos: [], total: 0, limit: 50, offset: 0 });
   const [selected, setSelected] = useState(new Set());
@@ -45,7 +47,7 @@ export default function VideoLibrary({ refreshKey = 0 }) {
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams({ query, status, limit: '50', offset: String(offset) });
+      const params = new URLSearchParams({ query, status, channel, limit: '50', offset: String(offset) });
       const response = await fetch(`/api/control/operations/videos?${params}`, { cache: 'no-store' });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Could not load video catalog');
@@ -56,7 +58,13 @@ export default function VideoLibrary({ refreshKey = 0 }) {
     } finally {
       setLoading(false);
     }
-  }, [offset, query, status]);
+  }, [offset, query, status, channel]);
+  useEffect(() => {
+    fetch('/api/control/operations/youtube-authorizations', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : { authorizations: [] }))
+      .then((payload) => setChannelOptions((payload.authorizations || []).map((item) => ({ id: item.channelId, title: item.channelTitle || item.emailAddress }))))
+      .catch(() => setChannelOptions([]));
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(load, 180);
@@ -157,6 +165,11 @@ export default function VideoLibrary({ refreshKey = 0 }) {
           <input value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} placeholder="Search title, campaign, or source" autoFocus />
           {query && <button type="button" onClick={() => setQuery('')} title="Clear search" aria-label="Clear search"><X size={14} /></button>}
         </label>}
+        <select className={styles.compactSelect} value={channel} onChange={(event) => { setChannel(event.target.value); setOffset(0); }} aria-label="Filter by channel">
+          <option value="">All channels</option>
+          {channelOptions.map((option) => <option key={option.id} value={option.id}>{option.title}</option>)}
+          <option value="studio">Studio browser</option>
+        </select>
         <select className={styles.compactSelect} value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }} aria-label="Filter by status">
           <option value="">All stages</option>
           {['draft', 'queued', 'processing', 'review', 'scheduled', 'submitted', 'published', 'completed', 'failed', 'canceled'].map((value) => <option key={value} value={value}>{value}</option>)}
@@ -180,29 +193,26 @@ export default function VideoLibrary({ refreshKey = 0 }) {
           <table className={`${styles.opsTable} ${styles.libraryTable}`}>
             <thead><tr>
               <th className={styles.checkboxCell}><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all visible videos" /></th>
-              <th>Video</th><th>Status</th><th>Campaign</th><th>Workflow</th><th>Schedule</th><th>Views</th><th aria-label="Actions" />
+              <th>Channel</th><th>Video</th><th>Status</th><th>Schedule</th><th>Views</th><th aria-label="Actions" />
             </tr></thead>
             <tbody>
               {data.videos.map((video) => (
                 <tr key={video.id} className={styles.libraryRow} onClick={() => window.location.assign(`/videos/${video.id}`)}>
                   <td className={styles.checkboxCell} onClick={(event) => event.stopPropagation()}><input type="checkbox" checked={selected.has(video.id)} onChange={() => toggleOne(video.id)} aria-label={`Select ${video.title}`} /></td>
-                  {/* One cell per video: the source title only appears when the delivered title differs from it. */}
-                  <td><strong>{video.content?.deliveryTitle || video.title}</strong>{video.content?.sourceTitle && video.content.sourceTitle !== (video.content?.deliveryTitle || video.title) ? <small>From: {video.content.sourceTitle}</small> : null}<span>{video.content?.sourceUrl ? 'Bilibili' : video.sourceType}{video.publication?.youtubeAuthorization?.channelTitle ? ` → ${video.publication.youtubeAuthorization.channelTitle}` : ''}</span></td>
-                  <td><span className={`${styles.statusPill} ${tone(video.job?.status || video.status)}`}>{video.job?.status || video.status}</span><small>{deliveryLabel(video)}</small>{video.job?.error && <small className={styles.rowError} title={video.job.error}>{errorHeadline(video.job.error)}</small>}</td>
-                  <td>{video.campaign || 'Unassigned'}</td>
-                  <td>{video.job?.processorIds?.length ? video.job.processorIds.join(' / ') : 'Source only'}</td>
+                  <td><ChannelTag channel={video.channel} /></td>
+                  <td><strong>{video.content?.deliveryTitle || video.title}</strong>{video.content?.sourceTitle && video.content.sourceTitle !== (video.content?.deliveryTitle || video.title) ? <small>{video.content.sourceTitle}</small> : null}</td>
+                  <td><span className={`${styles.statusPill} ${tone(video.job?.status || video.status)}`}>{video.job?.status || video.status}</span>{!video.job?.error && <small>{deliveryLabel(video)}</small>}{video.job?.error && <small className={styles.rowError} title={video.job.error}>{errorHeadline(video.job.error)}</small>}</td>
                   <td>{video.scheduledAt ? new Date(video.scheduledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Immediate'}</td>
                   <td>{number.format(video.metrics?.views || 0)}</td>
-                  <td className={styles.rowActions}>
-                    <Link className={styles.detailsButton} href={`/videos/${video.id}`} onClick={(event) => event.stopPropagation()}>Details <ChevronRight size={14} /></Link>
+                  <td className={styles.rowActionsCell}><div className={styles.rowActions}>
                     {video.content?.sourceUrl ? <a className={styles.iconButton} href={video.content.sourceUrl} target="_blank" rel="noreferrer" title="Open Bilibili source" aria-label="Open Bilibili source" onClick={(event) => event.stopPropagation()}><ExternalLink size={15} /></a> : null}
                     {video.content?.deliveryUrl ? <a className={styles.iconButton} href={video.content.deliveryUrl} target="_blank" rel="noreferrer" title="Open YouTube delivery" aria-label="Open YouTube delivery" onClick={(event) => event.stopPropagation()}><ExternalLink size={15} /></a> : null}
                     <button type="button" className={styles.iconButton} onClick={(event) => { event.stopPropagation(); setEditing({ ...video, scheduledAt: video.scheduledAt ? video.scheduledAt.slice(0, 16) : '', sourceTitle: video.content?.sourceTitle || video.title, sourceDescription: video.content?.sourceDescription || '', sourceUrl: video.content?.sourceUrl || video.sourceUrl || '', sourceValid: video.content?.sourceValid || '', deliveryTitle: video.content?.deliveryTitle || video.title, deliveryDescription: video.content?.deliveryDescription || '', deliveryTags: (video.metadata?.uploadMetadata?.tags || video.metadata?.tags || []).join(', ') }); }} title="Edit video record" aria-label={`Edit ${video.title}`}><Edit3 size={15} /></button>
                     <button type="button" className={styles.iconButton} onClick={(event) => { event.stopPropagation(); deleteRecord(video); }} title="Delete video record" aria-label={`Delete ${video.title}`}><Trash2 size={15} /></button>
-                  </td>
+                  </div></td>
                 </tr>
               ))}
-              {!data.videos.length && <tr><td colSpan="8"><div className={styles.emptyTable}>{loading ? 'Loading catalog...' : 'No videos match this view.'}</div></td></tr>}
+              {!data.videos.length && <tr><td colSpan="7"><div className={styles.emptyTable}>{loading ? 'Loading catalog...' : 'No videos match this view.'}</div></td></tr>}
             </tbody>
           </table>
         </div>

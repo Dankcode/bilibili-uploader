@@ -5,6 +5,7 @@ import db from '../db/sqlite';
 import { normalizeYouTubeUploadResult } from '../pipeline/uploaders/youtube.js';
 import { getBudget, isBudgeted, listBudgets } from './governor';
 import { getReceipt, listReceipts, markAbandoned, markConfirmed } from './receipts';
+import { channelsForJobs } from '../operations/channels.js';
 import { studioCalibrationStatus } from '../youtube/uploadMethod.js';
 
 function nowIso() {
@@ -27,7 +28,7 @@ function youtubeAccountRefs() {
  */
 export function listReleaseQueue({ limit = 100 } = {}) {
   const cap = Math.max(1, Math.min(200, Number(limit) || 100));
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT j.id AS job_id, j.status, j.scheduled_for, j.priority, j.uploader_id, j.created_at,
            s.id AS step_id, s.step, s.attempt, s.next_eligible_at, s.defer_reason,
            vr.title AS video_title
@@ -37,7 +38,10 @@ export function listReleaseQueue({ limit = 100 } = {}) {
     WHERE j.status IN ('queued', 'running', 'review') AND s.status IN ('pending', 'running')
     ORDER BY CASE WHEN s.next_eligible_at != '' THEN 1 ELSE 0 END, j.priority DESC, j.created_at ASC
     LIMIT ?
-  `).all(cap).map((row) => ({
+  `).all(cap);
+  const channels = channelsForJobs(rows.map((row) => row.job_id));
+  return rows.map((row) => ({
+    channel: channels[row.job_id] || null,
     jobId: row.job_id,
     stepId: row.step_id,
     destinationId: row.step.split(':')[1] || '',
@@ -56,7 +60,15 @@ export function getReleaseOverview() {
   if (isBudgeted('youtube') && !budgets.some((budget) => budget.destinationId === 'youtube')) {
     budgets.push(getBudget('youtube', 'default'));
   }
-  const receipts = listReceipts({ limit: 50 });
+  // Quota belongs to an OAuth client, which can serve several channels: name them.
+  const channelsByRef = {};
+  for (const row of db.prepare("SELECT COALESCE(NULLIF(client_ref, ''), credential_ref) AS ref, COALESCE(NULLIF(channel_title, ''), email_address) AS title FROM youtube_authorizations WHERE enabled = 1").all()) {
+    (channelsByRef[row.ref] ||= []).push(row.title);
+  }
+  for (const budget of budgets) budget.channels = channelsByRef[budget.accountRef] || [];
+  const listed = listReceipts({ limit: 50 });
+  const channels = channelsForJobs(listed.map((receipt) => receipt.jobId));
+  const receipts = listed.map((receipt) => ({ ...receipt, channel: channels[receipt.jobId] || null }));
   return {
     budgets,
     queue: listReleaseQueue(),

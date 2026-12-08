@@ -16,6 +16,7 @@ import { errorHeadline } from './process/stepInfo';
 import styles from '../app/page.module.css';
 import YouTubePosts from './YouTubePosts';
 import Section from './ui/Section';
+import ChannelTag from './ui/ChannelTag';
 import { ArrowRight } from 'lucide-react';
 
 function formatWhen(value) {
@@ -44,7 +45,7 @@ const RECEIPT_CHIP = {
 function BudgetMeter({ budget }) {
   const ratio = budget.dailyUnits ? Math.min(1, budget.usedUnits / budget.dailyUnits) : 0;
   return <article className={styles.releaseBudget} aria-label={`${budget.label} budget for ${budget.accountRef}`}>
-    <header><strong>{budget.label}</strong><span>{budget.accountRef}</span></header>
+    <header><strong>{budget.channels?.length ? budget.channels.join(', ') : budget.accountRef}</strong><span>{budget.label}</span></header>
     <div className={styles.releaseMeter} role="meter" aria-valuemin={0} aria-valuemax={budget.dailyUnits} aria-valuenow={budget.usedUnits}>
       <i style={{ width: `${Math.round(ratio * 100)}%` }} className={ratio >= 1 ? styles.releaseMeterFull : ''} />
     </div>
@@ -96,13 +97,14 @@ export default function PublishCenter() {
   const open = (data?.receipts || []).filter((receipt) => ['sent', 'claimed'].includes(receipt.state));
   const settled = (data?.receipts || []).filter((receipt) => !['sent', 'claimed'].includes(receipt.state));
   const budgetSummary = data?.budgets?.length
-    ? data.budgets.map((budget) => `${budget.uploadsRemaining ?? '—'} left`).join(' · ')
+    ? data.budgets.map((budget) => `${budget.channels?.length ? budget.channels.join(', ') : budget.accountRef}: ${budget.uploadsRemaining ?? '—'}`).join(' · ')
     : 'No API quota in use';
   const receiptRow = (receipt) => {
     const [chipClass, chipLabel] = RECEIPT_CHIP[receipt.state] || [styles.releaseChipOutlined, receipt.state];
     return <li key={receipt.id}>
       <span className={chipClass}>{chipLabel}</span>
       <div>
+        <ChannelTag channel={receipt.channel} compact />
         <strong>{receipt.title || receipt.videoTitle || `Job ${receipt.jobId}`}</strong>
         <small>
           #{receipt.id} · job {receipt.jobId} · {receipt.sentAt ? `sent ${formatWhen(receipt.sentAt)}` : `created ${formatWhen(receipt.createdAt)}`}
@@ -137,6 +139,7 @@ export default function PublishCenter() {
           {[...held, ...waiting].map((item) => <li key={item.stepId}>
             <span className={item.held ? styles.releaseChipHeld : styles.releaseChipOutlined}>{item.held ? 'Held' : item.status === 'review' ? 'In review' : 'Queued'}</span>
             <div>
+              <ChannelTag channel={item.channel} compact />
               <strong>{item.title || `Job ${item.jobId}`}</strong>
               <small>Job {item.jobId} · {item.destinationId} · attempt {item.attempt}</small>
               {item.held && <small>{item.deferReason} Next eligible {formatWhen(item.nextEligibleAt)} ({relative(item.nextEligibleAt)}).</small>}

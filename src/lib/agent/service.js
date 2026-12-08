@@ -8,6 +8,7 @@ import Ajv from 'ajv';
 import db from '../db/sqlite.js';
 import { operations } from './contract.js';
 import { bridgeConfig, equalSecret } from './auth.js';
+import { classifyFailure } from '../operations/attention.js';
 import { approveCorrections, approveMetadata, createJobBatch, validateJobInput, retryJob, retryBlocker, cancelJob, listAgentRequests, submitAgentTranslation } from '../pipeline/pipeline.js';
 import { SOURCES, PROCESSORS, UPLOADERS, validateProcessorChain } from '../pipeline/registry.js';
 import { getPreset, savePreset } from '../pipeline/presets.js';
@@ -77,6 +78,8 @@ function requireJob(id, ifMatch) {
 const jobProjection = (row) => ({ id: row.id, sourceId: row.source_id, sourceInput: row.source_input, status: row.status,
   currentStep: row.current_step, error: sanitize(row.error || ''), scheduledFor: row.scheduled_for, updatedAt: row.updated_at,
   nextAction: row.status === 'review' ? (row.current_step === 'review:metadata' ? 'propose_metadata' : 'retry_job') : row.status === 'failed' ? 'get_job' : 'wait',
+  // 'owner' failures need the person (sign-in, unconfirmed upload, out of retries); agents leave them alone.
+  ...(row.status === 'failed' ? { fixableBy: classifyFailure(row).owner === 'you' ? 'owner' : 'agent' } : {}),
   consoleUrl: row.video_record_id ? `/videos/${encodeURIComponent(row.video_record_id)}` : '/?view=library' });
 function getJob(id) {
   const row = requireJob(id);

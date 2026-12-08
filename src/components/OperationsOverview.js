@@ -2,33 +2,36 @@
 
 import { useEffect, useState } from 'react';
 
-import {
-  Activity, AlertTriangle, ArrowRight, CheckCircle2, CircleDashed,
-  Clock3, Film, PlayCircle, RefreshCw, ShieldCheck,
-} from 'lucide-react';
+import { AlertTriangle, Bot, RefreshCw } from 'lucide-react';
+import ChannelTag from './ui/ChannelTag';
+import Section from './ui/Section';
+import { errorHeadline } from '../lib/text/errorHeadline.js';
 import styles from '../app/page.module.css';
 
 const number = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 
-function statusTone(status) {
-  if (['ok', 'passed', 'completed', 'published', 'done'].includes(status)) return styles.statusOk;
-  if (['failed', 'canceled'].includes(status)) return styles.statusDanger;
-  if (['running', 'processing', 'queued'].includes(status)) return styles.statusRunning;
-  return styles.statusMuted;
-}
+const when = (value) => (value ? new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 
-function StatusIcon({ status }) {
-  if (['ok', 'passed'].includes(status)) return <CheckCircle2 size={15} />;
-  if (status === 'failed') return <AlertTriangle size={15} />;
-  return <CircleDashed size={15} />;
+/** One problem: channel, video, what broke, and who is on it. */
+function AttentionRow({ item, onOpen }) {
+  return <button type="button" className={styles.attentionRow} onClick={() => onOpen(item.videoId)} disabled={!item.videoId}>
+    <ChannelTag channel={item.channel} />
+    <strong>{item.title}</strong>
+    <span className={styles.attentionHeadline}>{item.headline}</span>
+    <span className={styles.attentionAction}>{item.owner === 'you' ? item.action : item.hermes?.text}</span>
+  </button>;
 }
 
 export default function OperationsOverview({ payload, loading, error, onRefresh, onNavigate, onOpenProcess }) {
   const overview = payload?.overview;
-  const counts = overview?.counts || {};
-  const throughput = overview?.throughput || [];
-  const recent = overview?.recentVideos || [];
-  const maxThroughput = Math.max(1, ...throughput.flatMap((day) => [day.completed || 0, day.failed || 0]));
+  const attention = overview?.attention || { items: [] };
+  const mine = attention.items.filter((item) => item.owner === 'you');
+  const hermes = attention.items.filter((item) => item.owner === 'hermes');
+  // Connection checks that failed are the owner's too (job failures are listed above them already).
+  const jobHeadlines = new Set(attention.items.map((item) => item.headline));
+  const brokenChecks = (payload?.health || []).filter((item) => item.status === 'failed' && item.configured && !jobHeadlines.has(errorHeadline(item.detail)));
+  const channels = overview?.channels || [];
+  const nextUp = overview?.nextUp || [];
   const [retention, setRetention] = useState(null);
   const [retentionError, setRetentionError] = useState('');
   const [cleaning, setCleaning] = useState(false);
@@ -61,126 +64,52 @@ export default function OperationsOverview({ payload, loading, error, onRefresh,
   }
 
   if (loading && !overview) {
-    return <div className={styles.loadingSurface}><RefreshCw size={18} className={styles.spin} /> Loading operations</div>;
+    return <div className={styles.loadingSurface}><RefreshCw size={18} className={styles.spin} /> Loading</div>;
   }
 
+  const open = (videoId) => videoId && onOpenProcess?.(videoId);
   return (
-    <div className={styles.opsOverview}>
+    <div className={styles.dashboard}>
       {error && <div className={styles.inlineError}>{error}</div>}
 
-      <section className={styles.kpiGrid} aria-label="Operations summary">
-        {[
-          ['Video catalog', counts.total || 0, 'All tracked assets', Film],
-          ['Active queue', counts.active || 0, `${counts.processing || 0} rendering`, Activity],
-          ['Needs review', counts.needsReview || 0, 'Failed or held', AlertTriangle],
-          ['Published', counts.published || 0, 'Live destinations', PlayCircle],
-          ['Success rate', `${counts.successRate ?? 100}%`, 'Completed attempts', ShieldCheck],
-        ].map(([label, value, note, MetricIcon]) => (
-          <article className={styles.metricPanel} key={label}>
-            <div className={styles.metricTopline}><span>{label}</span><MetricIcon size={15} /></div>
-            <strong>{typeof value === 'number' ? number.format(value) : value}</strong>
-            <small>{note}</small>
-          </article>
-        ))}
+      {(attention.items.length > 0 || brokenChecks.length > 0) && <section className={`${styles.attentionCard} ${mine.length || brokenChecks.length ? styles.attentionCardYou : ''}`} aria-label="Needs attention">
+        <header>
+          <AlertTriangle size={18} />
+          <h2>{mine.length + brokenChecks.length ? `${mine.length + brokenChecks.length} need${mine.length + brokenChecks.length === 1 ? 's' : ''} you` : 'All handled by Hermes'}</h2>
+          {hermes.length ? <span><Bot size={14} /> {hermes.length} with Hermes{attention.watcher?.pausedUntil && new Date(attention.watcher.pausedUntil) > new Date() ? ` · out of tokens until ${when(attention.watcher.pausedUntil)}` : ''}</span> : null}
+        </header>
+        {brokenChecks.map((item) => <button type="button" key={item.id} className={styles.attentionRow} onClick={() => onNavigate('connections')}>
+          <span className={styles.channelTagNone}>Connection</span><strong>{item.label}</strong><span className={styles.attentionHeadline}>{errorHeadline(item.detail)}</span><span className={styles.attentionAction}>Fix in Connections.</span>
+        </button>)}
+        {mine.map((item) => <AttentionRow key={item.jobId} item={item} onOpen={open} />)}
+        {hermes.length > 0 && <div className={styles.attentionHermes}>{hermes.map((item) => <AttentionRow key={item.jobId} item={item} onOpen={open} />)}</div>}
+      </section>}
+
+      {channels.length > 0 && <section className={styles.channelStrip} aria-label="Channels">
+        {channels.map((entry) => <div key={`${entry.channel.kind}:${entry.channel.id}`}>
+          <ChannelTag channel={entry.channel} />
+          <small>{[entry.running && `${entry.running} running`, entry.queued && `${entry.queued} queued`, entry.doneToday && `${entry.doneToday} done today`].filter(Boolean).join(' · ') || 'idle'}</small>
+        </div>)}
+      </section>}
+
+      <section className={styles.plainList} aria-label="Up next">
+        <h2>Up next <button type="button" className={styles.iconButton} onClick={onRefresh} title="Refresh" aria-label="Refresh"><RefreshCw size={14} /></button></h2>
+        {nextUp.map((video) => <button type="button" key={video.id} className={styles.plainRow} onClick={() => open(video.id)}>
+          <ChannelTag channel={video.channel} />
+          <strong>{video.content?.deliveryTitle || video.title}</strong>
+          <span>{video.job?.currentStep ? video.job.currentStep.split(':').pop() : video.status}</span>
+          <span>{video.scheduledAt ? when(video.scheduledAt) : 'now'}</span>
+        </button>)}
+        {!nextUp.length && <p className={styles.sectionEmpty}>Nothing queued. <button type="button" className={styles.textButton} onClick={() => onNavigate('automation')}>Create automations</button></p>}
       </section>
 
-      <div className={styles.overviewGrid}>
-        <div className={styles.overviewPrimary}>
-          <section className={styles.opsPanel}>
-            <div className={styles.opsPanelHeader}>
-              <div>
-                <span className={styles.eyebrow}>Last 7 days</span>
-                <h2>Pipeline throughput</h2>
-              </div>
-              <button type="button" className={styles.iconButton} onClick={onRefresh} title="Refresh operations" aria-label="Refresh operations">
-                <RefreshCw size={16} />
-              </button>
-            </div>
-            <div className={styles.throughputChart}>
-              {throughput.map((day) => (
-                <div className={styles.chartColumn} key={day.day}>
-                  <div className={styles.chartBars}>
-                    <i className={styles.chartBarComplete} style={{ height: `${Math.max(3, ((day.completed || 0) / maxThroughput) * 100)}%` }} title={`${day.completed || 0} completed`} />
-                    <i className={styles.chartBarFailed} style={{ height: `${Math.max(2, ((day.failed || 0) / maxThroughput) * 100)}%` }} title={`${day.failed || 0} failed`} />
-                  </div>
-                  <span>{new Date(`${day.day}T00:00:00`).toLocaleDateString([], { weekday: 'short' })}</span>
-                </div>
-              ))}
-            </div>
-            <div className={styles.chartLegend}><span><i className={styles.legendComplete} /> Completed</span><span><i className={styles.legendFailed} /> Failed</span></div>
-          </section>
-
-          <section className={styles.opsPanel}>
-            <div className={styles.opsPanelHeader}>
-              <div>
-                
-                <h2>Video operations</h2>
-              </div>
-              <button type="button" className={styles.textButton} onClick={() => onNavigate('library')}>Open library <ArrowRight size={14} /></button>
-            </div>
-            <div className={styles.opsTableWrap}>
-              <table className={styles.opsTable}>
-                <thead><tr><th>Video</th><th>Workflow</th><th>Stage</th><th>Schedule</th><th>Views</th></tr></thead>
-                <tbody>
-                  {recent.map((video) => (
-                    <tr key={video.id} className={styles.overviewVideoRow} onClick={() => onOpenProcess?.(video.id)}>
-                      <td><strong>{video.content?.deliveryTitle || video.title}</strong><span>{video.content?.sourceUrl ? 'Bilibili' : (video.campaign || video.sourceType)} · {video.content?.deliveryUrl ? 'on YouTube' : 'not uploaded yet'}</span></td>
-                      <td>{video.job?.processorIds?.length ? video.job.processorIds.join(' / ') : 'Source only'}</td>
-                      <td><span className={`${styles.statusPill} ${statusTone(video.job?.status || video.status)}`}>{video.job?.status || video.status}</span></td>
-                      <td>{video.scheduledAt ? new Date(video.scheduledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Immediate'}</td>
-                      <td>{number.format(video.metrics?.views || 0)}</td>
-                    </tr>
-                  ))}
-                  {!recent.length && <tr><td colSpan="5"><div className={styles.emptyTable}>No videos yet.</div></td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </section>
+      <Section id="overview.cleanup" title="Media cleanup" description="Local files over 7 days old." summary={`${retention?.preview?.candidates?.length || 0} eligible`}>
+        <div className={styles.retentionPanel}>
+          <label><input type="checkbox" checked={Boolean(retention?.enabled)} onChange={(event) => updateRetention(event.target.checked)} /> Weekly scan</label>
+          <button type="button" className={styles.toolbarButton} disabled={!retention?.preview?.candidates?.length || cleaning} onClick={cleanReviewedMedia}>{cleaning ? 'Removing…' : 'Review and remove'}</button>
+          {retentionError ? <span className={styles.rowError}>{retentionError}</span> : null}
         </div>
-
-        <aside className={styles.overviewRail}>
-          <section className={styles.opsPanel}>
-            <div className={styles.opsPanelHeader}>
-              <div><h2>Automation health</h2></div>
-            </div>
-            <div className={styles.healthList}>
-              {(payload?.health || []).map((item) => (
-                <button type="button" className={styles.healthRow} key={item.id} onClick={() => onNavigate('connections')}>
-                  <span className={`${styles.healthIcon} ${statusTone(item.status)}`}><StatusIcon status={item.status} /></span>
-                  <span><strong>{item.label}</strong><small>{item.detail}{item.checkedAt ? ` · checked ${new Date(item.checkedAt).toLocaleString()}` : ''}</small></span>
-                  <ArrowRight size={14} />
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className={styles.opsPanel}>
-            <div className={styles.opsPanelHeader}>
-              <div><h2>Next up</h2></div>
-            </div>
-            <div className={styles.nextList}>
-              {(overview?.nextUp || []).map((video, index) => (
-                <button type="button" className={styles.nextRow} key={video.id} onClick={() => onOpenProcess?.(video.id)}>
-                  <span className={styles.queueNumber}>{String(index + 1).padStart(2, '0')}</span>
-                  <span><strong>{video.title}</strong><small><Clock3 size={12} /> {video.job?.currentStep || video.status}</small></span>
-                </button>
-              ))}
-              {!overview?.nextUp?.length && <div className={styles.emptyRail}>Queue is clear.</div>}
-            </div>
-            <button type="button" className={styles.railAction} onClick={() => onNavigate('automation')}>Plan a batch <ArrowRight size={14} /></button>
-          </section>
-          <section className={styles.opsPanel}>
-            <div className={styles.opsPanelHeader}><div><h2>Weekly media cleanup</h2></div></div>
-            <div className={styles.retentionPanel}>
-              <label><input type="checkbox" checked={Boolean(retention?.enabled)} onChange={(event) => updateRetention(event.target.checked)} /> Enable weekly scan</label>
-              <small>Files in <code>video-work</code> over 7 days old. Deleted only after review.</small>
-              <strong>{retention?.preview?.candidates?.length || 0} file(s) eligible now</strong>
-              <button type="button" className={styles.toolbarButton} disabled={!retention?.preview?.candidates?.length || cleaning} onClick={cleanReviewedMedia}>{cleaning ? 'Removing…' : 'Review and remove local files'}</button>
-              {retentionError ? <span className={styles.rowError}>{retentionError}</span> : null}
-            </div>
-          </section>
-        </aside>
-      </div>
+      </Section>
     </div>
   );
 }

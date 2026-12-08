@@ -7,6 +7,16 @@
    ===================================================================== */
 
 :root {
+  /* Channel palette: one fixed colour per connected YouTube channel (see ChannelTag). */
+  --channel: var(--text-muted);
+  --channel-0: #7cc4ff;
+  --channel-1: #ffb86b;
+  --channel-2: #c3a6ff;
+  --channel-3: #5fe0c8;
+  --channel-4: #ff8fb1;
+  --channel-5: #ffd866;
+  --channel-6: #b4e66d;
+  --channel-7: #ff7a6b;
   /* ---- Surfaces (neutral graphite) ---- */
   --bg: #0b0d0f;
   --surface: #111417;

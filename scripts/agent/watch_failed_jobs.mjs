@@ -76,9 +76,14 @@ export function fallbackBackoff(previousMs = 0) {
   return Math.min(6 * HOUR, Math.max(30 * MINUTE, previousMs * 2));
 }
 
-/** Failed jobs the agent has not seen in their current failed state. */
+/**
+ * Failed jobs the agent has not seen in their current failed state. Failures
+ * the app marks fixableBy 'owner' (a sign-in, an unconfirmed upload, no
+ * retries left) are skipped: only the person can clear them, so they would
+ * only spend tokens.
+ */
 export function newFailures(items, handled = {}) {
-  return items.filter((item) => item.status === 'failed' && handled[item.id]?.updatedAt !== item.updatedAt);
+  return items.filter((item) => item.status === 'failed' && item.fixableBy !== 'owner' && handled[item.id]?.updatedAt !== item.updatedAt);
 }
 
 export function buildPrompt(job, baseUrl) {

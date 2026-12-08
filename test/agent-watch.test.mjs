@@ -37,6 +37,7 @@ test('backoff without a reset time starts at 30 minutes, doubles, stops at 6 hou
 test('a job is new until the agent has seen this exact failure', () => {
   const items = [{ id: 1, status: 'failed', updatedAt: 'a' }, { id: 2, status: 'failed', updatedAt: 'b' }];
   assert.deepEqual(newFailures(items, { 1: { updatedAt: 'a' }, 2: { updatedAt: 'old' } }).map((item) => item.id), [2]);
+  assert.deepEqual(newFailures([{ id: 3, status: 'failed', updatedAt: 'c', fixableBy: 'owner' }], {}), []);
 });
 
 test('the prompt names the job, the tools, and the owner-only cases', () => {

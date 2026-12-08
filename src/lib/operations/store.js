@@ -3,6 +3,8 @@ import path from 'path';
 import db from '../db/sqlite.js';
 import { graphFromJob, graphFromPreset } from '../pipeline/graph.js';
 import { confirmedUpload, retryBlocker, unsettledReceiptFrom } from '../pipeline/retryPolicy.js';
+import { apiChannel, channelForJob, channelsForJobs } from './channels.js';
+import { getAttention } from './attention.js';
 
 const VIDEO_STATUSES = new Set([
   'draft', 'queued', 'processing', 'review', 'scheduled', 'submitted', 'published', 'completed', 'failed', 'canceled',
@@ -146,6 +148,7 @@ export function getVideoProcessGraph(videoId) {
       priority: video.priority, scheduledAt: video.scheduledAt, presetId: video.presetId, currentVersionId: video.currentVersionId,
     },
     job: jobPublic,
+    channel: publicationRow?.authorization_id ? apiChannel(publicationRow.auth_channel_id, publicationRow.channel_title || publicationRow.email_address) : channelForJob(job),
     graph,
     versions,
     publication: publicationRow ? {
@@ -531,16 +534,22 @@ export function backfillOperationsCatalog() {
   transaction();
 }
 
-export function listVideoOperations({ status = '', query = '', limit = 50, offset = 0 } = {}) {
+export function listVideoOperations({ status = '', query = '', channel = '', limit = 50, offset = 0 } = {}) {
   backfillOperationsCatalog();
   const boundedLimit = boundedInt(limit, 50, 1, 100);
   const boundedOffset = boundedInt(offset, 0, 0, 1000000);
   const safeStatus = VIDEO_STATUSES.has(String(status)) ? String(status) : '';
   const search = `%${cleanText(query, 200).replace(/[%_]/g, '\\$&')}%`;
+  const channelId = cleanText(channel, 200);
   const where = [
     "vr.deleted_at = ''",
     safeStatus ? 'vr.status = @status' : '1 = 1',
     query ? "(vr.title LIKE @search ESCAPE '\\' OR vr.source_ref LIKE @search ESCAPE '\\' OR vr.campaign LIKE @search ESCAPE '\\')" : '1 = 1',
+    // Channel filter: an authorized channel by id, or 'studio' for YouTube jobs
+    // bound to no authorization (they upload through the signed-in browser).
+    channelId === 'studio'
+      ? "EXISTS (SELECT 1 FROM video_jobs jj WHERE jj.video_record_id = vr.id AND jj.uploader_id = 'youtube' AND NOT EXISTS (SELECT 1 FROM youtube_upload_bindings b2 WHERE b2.job_id = jj.id))"
+      : channelId ? 'EXISTS (SELECT 1 FROM video_jobs jj JOIN youtube_upload_bindings b2 ON b2.job_id = jj.id JOIN youtube_authorizations a2 ON a2.id = b2.authorization_id WHERE jj.video_record_id = vr.id AND a2.channel_id = @channelId)' : '1 = 1',
   ].join(' AND ');
   const rows = db.prepare(`
     WITH latest_job AS (
@@ -579,14 +588,16 @@ export function listVideoOperations({ status = '', query = '', limit = 50, offse
     WHERE ${where}
     ORDER BY vr.priority DESC, vr.updated_at DESC
     LIMIT @limit OFFSET @offset
-  `).all({ status: safeStatus, search, limit: boundedLimit, offset: boundedOffset });
-  const total = db.prepare(`SELECT COUNT(*) AS count FROM video_records vr WHERE ${where}`).get({ status: safeStatus, search }).count;
+  `).all({ status: safeStatus, search, channelId, limit: boundedLimit, offset: boundedOffset });
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM video_records vr WHERE ${where}`).get({ status: safeStatus, search, channelId }).count;
+  const jobChannels = channelsForJobs(rows.map((row) => row.job_id));
   return {
     total,
     limit: boundedLimit,
     offset: boundedOffset,
     videos: rows.map((row) => {
       const video = rowToVideo(row);
+      const publishedChannel = row.youtube_authorization_id ? apiChannel(row.youtube_channel_id, row.youtube_channel_title || row.youtube_account_email) : null;
       const metadata = video.metadata || {};
       const content = {
         sourceTitle: cleanText(metadata.sourceTitle || row.legacy_source_title || video.title, 240),
@@ -601,6 +612,7 @@ export function listVideoOperations({ status = '', query = '', limit = 50, offse
       return {
       ...video,
       content,
+      channel: publishedChannel || jobChannels[row.job_id] || null,
       job: row.job_id ? {
         id: row.job_id,
         status: row.job_status,
@@ -690,7 +702,27 @@ export function getOperationsOverview() {
     FROM mail_ingest_events`).get();
   // Release layer: upload attempts that left the machine but never confirmed.
   const unconfirmedUploads = db.prepare("SELECT COUNT(*) AS n FROM upload_receipts WHERE state = 'sent'").get()?.n || 0;
+  // Per-channel load: what each channel has queued, uploading and done today.
+  const activeJobs = db.prepare(`
+    SELECT j.id, j.status, j.updated_at FROM video_jobs j
+    LEFT JOIN video_records vr ON vr.id = j.video_record_id
+    WHERE j.uploader_id = 'youtube' AND (vr.id IS NULL OR vr.deleted_at = '')
+      AND (j.status IN ('queued', 'running', 'review') OR (j.status = 'done' AND j.updated_at >= ?))
+  `).all(new Date(Date.now() - 24 * 3600_000).toISOString());
+  const activeChannels = channelsForJobs(activeJobs.map((job) => job.id));
+  const channelLoad = {};
+  for (const job of activeJobs) {
+    const channel = activeChannels[job.id];
+    if (!channel) continue;
+    const key = `${channel.kind}:${channel.id}`;
+    const entry = (channelLoad[key] ||= { channel, queued: 0, running: 0, doneToday: 0 });
+    if (job.status === 'running') entry.running += 1;
+    else if (job.status === 'done') entry.doneToday += 1;
+    else entry.queued += 1;
+  }
   return {
+    attention: getAttention(),
+    channels: Object.values(channelLoad).sort((a, b) => a.channel.title.localeCompare(b.channel.title)),
     counts: {
       total: counts.total || 0,
       active: counts.active || 0,
