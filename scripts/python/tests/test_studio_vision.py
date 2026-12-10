@@ -31,6 +31,7 @@ os.environ.update({
     # Learning has its own tests (test_studio_learning.py); keep these screens OCR-free.
     'YOUTUBE_STUDIO_LEARN': 'off',
     'YOUTUBE_STUDIO_LEARN_DIR': str(Path(TMP) / 'learning'),
+    'YOUTUBE_STUDIO_ACCOUNTS_DIR': str(Path(TMP) / 'accounts'),
 })
 
 HERE = Path(__file__).resolve().parent.parent

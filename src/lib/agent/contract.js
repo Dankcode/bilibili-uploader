@@ -85,6 +85,13 @@ export const operations = [
   }, ['jobId', 'srt', 'idempotencyKey']),
   operation('get_job_captions', 'Read caption file', 'The timed caption file (SRT, target language) a job produced for upload as a YouTube subtitle track, plus where it was published. Empty when the video had no reliable speech.', 'GET', '/job-captions', { jobId: id }, ['jobId']),
   operation('retry_job', 'Retry or resume job', 'Retry failed/canceled jobs or resume a metadata/corrections hold on the owner\'s behalf, without a separate approval. Keeps bounded retries and delivery receipts.', 'POST', '/retry-job', jobWrite, ['jobId', 'ifMatch', 'idempotencyKey']),
+  operation('list_studio_accounts', 'List Studio accounts', 'YouTube accounts signed in on the upload computer (one browser profile each), which one Studio uploads use now, the previous one, any open sign-in and the last account run.', 'GET', '/studio-accounts', {}),
+  operation('switch_studio_account', 'Switch Studio account', 'Make Studio uploads use another signed-in account, or the previous one with back: true. Closes the upload computer\'s browser and opens that account\'s profile; refused while an upload holds the screen.', 'POST', '/switch-studio-account', {
+    ...write, accountId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$' }, back: { type: 'boolean' },
+  }, ['idempotencyKey']),
+  operation('start_studio_signin', 'Start Studio sign-in', 'Add a YouTube account: opens Google sign-in in a new browser profile on the upload computer and returns signInUrl. Send that link to the owner; they sign in there themselves. Never ask for or handle the password.', 'POST', '/start-studio-signin', {
+    ...write, label: string(60),
+  }, ['label', 'idempotencyKey']),
   operation('cancel_job', 'Cancel job', 'Cancel queued/review jobs or persist a cancellation request for a running worker. Running work stops between steps, not mid-upload.', 'POST', '/cancel-job', jobWrite, ['jobId', 'ifMatch', 'idempotencyKey']),
 ];
 export const resources = [

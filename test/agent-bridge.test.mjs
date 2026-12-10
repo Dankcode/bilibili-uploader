@@ -28,9 +28,9 @@ function fixtureJob(status = 'review', uploaderId = '') {
   return job.id;
 }
 
-test('one shared contract has 32 tools, matching REST/OpenAPI, and exposes record deletion and the agent translation hold', () => {
-  assert.equal(operations.length, 32);
-  for (const name of ['list_agent_requests', 'get_agent_request', 'submit_translation', 'get_job_captions']) assert.ok(operations.some((op) => op.name === name), name);
+test('one shared contract has 35 tools, matching REST/OpenAPI, and exposes record deletion and the agent translation hold', () => {
+  assert.equal(operations.length, 35);
+  for (const name of ['list_agent_requests', 'get_agent_request', 'submit_translation', 'get_job_captions', 'list_studio_accounts', 'switch_studio_account', 'start_studio_signin']) assert.ok(operations.some((op) => op.name === name), name);
   assert.equal(readAgentResource('videops://manifest').humanApprovalRequired, false);
   const spec = openApiDocument();
   for (const op of operations) assert.equal(spec.paths[op.path][op.method.toLowerCase()].operationId, op.name);

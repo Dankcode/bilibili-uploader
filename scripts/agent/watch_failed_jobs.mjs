@@ -170,6 +170,11 @@ export function buildPrompt(job, baseUrl, { jobs = [job], logTail = '', autoRetr
     'CAUSE: one sentence, quoting the key log line',
     'FIX: for CODE BUG the concrete change (file and what to change); otherwise "none"',
     'OWNER: the exact thing Leon should do in the console, or "nothing"',
+    ...(/Screen not recognised/i.test(logTail) ? [
+      'The log shows a screen the uploader did not recognise. Add one more line so it handles that screen itself next time:',
+      'RULE: <snake_case_id> | <regex matching the lowercase screen text> | <dismiss_popup | open_studio_tab | restart_browser | wait_for_human | defer>',
+      'Pick dismiss_popup only when the screen has its own Cancel / Not now / Close button; restart_browser only before a file is sent.',
+    ] : []),
   ].filter((line) => line !== null).join('\n');
 }
 
@@ -177,7 +182,35 @@ export function parseVerdict(output) {
   const line = (key) => String(output || '').match(new RegExp(`^\\s*${key}:\\s*(.+)$`, 'mi'))?.[1]?.trim() || '';
   const raw = line('CLASS').toUpperCase();
   const cls = ['TRANSIENT', 'NEEDS OWNER', 'CODE BUG'].find((name) => raw.startsWith(name)) || '';
-  return cls ? { class: cls, cause: line('CAUSE'), fix: line('FIX'), owner: line('OWNER') } : null;
+  return cls ? { class: cls, cause: line('CAUSE'), fix: line('FIX'), owner: line('OWNER'), rule: parseRule(line('RULE')) } : null;
+}
+
+const RULE_FIXES = new Set(['dismiss_popup', 'open_studio_tab', 'restart_browser', 'wait_for_human', 'defer']);
+
+/** "id | pattern | fix" → { id, pattern, fix }, or null when anything is off. */
+export function parseRule(text) {
+  const parts = String(text || '').split('|').map((part) => part.trim());
+  if (parts.length !== 3) return null;
+  const [id, pattern, fix] = parts;
+  if (!/^[a-z][a-z0-9_]{2,40}$/.test(id) || !RULE_FIXES.has(fix) || pattern.length < 4 || pattern.length > 200) return null;
+  try { new RegExp(pattern); } catch { return null; }
+  // A pattern that matches almost anything would hijack every screen.
+  if (new RegExp(pattern).test('') || new RegExp(pattern).test('channel dashboard upload videos create')) return null;
+  return { id, pattern, fix };
+}
+
+/** Save a Hermes rule into the Studio uploader's learning store. */
+export function saveStudioRule(rule, env = process.env) {
+  const dir = path.resolve(env.YOUTUBE_STUDIO_LEARN_DIR || 'video-work/studio-learning');
+  const file = path.join(dir, 'learned.json');
+  let data = {};
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* new store */ }
+  data.rules ||= {};
+  data.rules[rule.id] = { pattern: rule.pattern, fix: rule.fix, description: rule.id.replace(/_/g, ' '), source: 'hermes', addedAt: new Date().toISOString() };
+  data.history = [...(data.history || []), { at: new Date().toISOString(), kind: 'rule_added', rule: rule.id, source: 'hermes' }].slice(-300);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
 }
 
 function readState(file) {
@@ -372,6 +405,10 @@ export async function tick({ env = process.env, now = new Date(), log = console.
       continue;
     }
     state.verdicts[signature] = { ...verdict, at: new Date().toISOString(), jobId: job.id };
+    if (verdict.rule && !dryRun) {
+      saveStudioRule(verdict.rule, env);
+      log(`Saved screen rule "${verdict.rule.id}" (${verdict.rule.fix}) for the Studio uploader.`);
+    }
     for (const item of jobs) {
       await act(item, verdict, jobs.length > 1 ? `agent (1 call for ${jobs.length} jobs)` : 'agent', item === job ? prompt : '', item === job ? result.output : '');
       handledCount += 1;

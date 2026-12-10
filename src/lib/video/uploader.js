@@ -120,8 +120,11 @@ export function lastStudioResult(output) {
  * receipt 'sent' for an operator to confirm in Publish ▸ Receipts.
  */
 export function studioOutcome(result, fallbackError = null) {
-  if (result?.ok && result.url) return result.deliveryStatus === 'submitted'
-    ? { url: result.url, deliveryStatus: 'submitted', screenshot: result.screenshot || '' } : result.url;
+  if (result?.ok && result.url) {
+    const account = result.studioAccount ? { studioAccount: result.studioAccount, studioChannel: result.studioChannel || '' } : null;
+    if (result.deliveryStatus === 'submitted') return { url: result.url, deliveryStatus: 'submitted', screenshot: result.screenshot || '', ...account };
+    return account ? { url: result.url, deliveryStatus: 'published', ...account } : result.url;
+  }
   const message = result?.error
     || `stopped without reporting a result${fallbackError?.message ? ` — ${fallbackError.message.slice(0, 1500)}` : ''}`;
   const error = new Error(`YouTube Studio (${result?.stage || 'unknown step'}): ${message}`);

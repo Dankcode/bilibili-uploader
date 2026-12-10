@@ -231,6 +231,38 @@ tesseract-ocr`; Apple Vision on macOS) and:
 See and undo it in System tools ▸ Run screenshots ▸ *What the uploader
 learned*. `YOUTUBE_STUDIO_LEARN=off` turns it off.
 
+## YouTube accounts (System tools ▸ Studio accounts)
+
+`scripts/python/studio_accounts.py`. One Firefox profile per Google account,
+in `~/.local/share/videops/studio-accounts/<id>/profile` (override with
+`YOUTUBE_STUDIO_ACCOUNTS_DIR`). Studio uploads go to the **active** account.
+
+- **Use this / Switch back:** closes every Firefox of the upload user
+  (normal shutdown), opens that account's profile on Studio, waits for the
+  dashboard (fixing popups on the way). Refused while an upload holds the
+  screen lock. A signed-out account comes back as "sign in now".
+- **Add account / Sign in again:** creates the profile (popups, session
+  restore and password saving turned off in `user.js`), opens Google
+  sign-in there and returns a sign-in link: `/?view=accounts&signin=<id>`.
+  The link shows the upload computer's screen live; click the field, type in
+  the box below it (sent to xdotool on stdin, never logged), press Enter.
+  Input is accepted only while that sign-in is open (20 min,
+  `YOUTUBE_STUDIO_SIGNIN_WAIT_SECONDS`). When Studio shows, the run reads the
+  channel name under "Your channel" and saves its crop as that account's
+  channel check; uploads then use it instead of the calibrated badge.
+- Every launch the uploader makes (reopen, new tab, restart) uses the active
+  account's profile, so a recovery never lands in another account.
+- Hermes: `list_studio_accounts`, `switch_studio_account` and
+  `start_studio_signin` (returns `signInUrl`; set `VIDEO_PUBLIC_URL` to the
+  app's Tailscale address so it is a full link). Hermes never handles the
+  password.
+- The web service captures the screen too, so `config/server.env` needs the
+  upload desktop's `DISPLAY` (and `XAUTHORITY`) for the web unit as well as the worker.
+
+When a screen is not recognised, its text goes to the step log as "Screen
+not recognised: …". The Hermes watcher then asks for a `RULE:` line and saves
+it into `learned.json`, so the uploader handles that screen itself next time.
+
 ## Screenshots in the app
 
 Every screenshot the helper saves (`missing-*`, `needs-human-*`,

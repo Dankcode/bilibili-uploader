@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3, Library, Menu, PanelLeftClose, PanelLeftOpen, PlugZap,
-  Stethoscope, Workflow, X, LayoutDashboard, Inbox, Server, Send, Camera,
+  Stethoscope, Workflow, X, LayoutDashboard, Inbox, Server, Send, Camera, UserRound,
 } from 'lucide-react';
 import AutomationHub from '@/components/AutomationHub';
 import OperationsOverview from '@/components/OperationsOverview';
@@ -16,6 +16,7 @@ import MailCenter from '@/components/MailCenter';
 import AgentActivity from '@/components/AgentActivity';
 import PublishCenter from '@/components/PublishCenter';
 import StudioRuns from '@/components/StudioRuns';
+import StudioAccounts from '@/components/StudioAccounts';
 import ScreenshotViewer from '@/components/ScreenshotViewer';
 import styles from './page.module.css';
 
@@ -35,6 +36,7 @@ const NAV_GROUPS = [
     label: 'System',
     items: [
       ['connections', 'Connections', PlugZap, 'Authorize providers and YouTube channels.'],
+      ['accounts', 'Studio accounts', UserRound, 'Which YouTube account Studio uploads use; switch, switch back, add one.'],
       ['runtime', 'Runtime', Server, 'Configure database location, backend API, and worker.'],
       ['diagnostics', 'Diagnostics', Stethoscope, 'Run system checks and inspect configuration.'],
       ['screenshots', 'Run screenshots', Camera, 'What the Studio uploader saw. Delete what you no longer need.'],
@@ -60,11 +62,13 @@ export default function Dashboard() {
   const [processVideoId, setProcessVideoId] = useState('');
   const [viewerPath, setViewerPath] = useState('');
   const [focusRun, setFocusRun] = useState('');
+  const [signinParam, setSigninParam] = useState('');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('code') && params.get('state')) setActiveView('connections');
     else if (VIEW_META[params.get('view')]) setActiveView(params.get('view'));
+    if (params.get('view') === 'accounts') { setSystemExpanded(true); setSigninParam(params.get('signin') || ''); }
     if (params.get('view') === 'screenshots') {
       setSystemExpanded(true);
       if (params.get('file')) {
@@ -165,6 +169,7 @@ export default function Dashboard() {
           {activeView === 'diagnostics' && <Troubleshooter onNavigate={navigate} />}
           {activeView === 'agent' && <AgentActivity />}
           {activeView === 'publish' && <PublishCenter />}
+          {activeView === 'accounts' && <StudioAccounts signinParam={signinParam} />}
           {activeView === 'screenshots' && <StudioRuns focusRun={focusRun} refreshKey={refreshKey} />}
         </main>
         {processVideoId && <div className={styles.modalOverlay} onMouseDown={(event) => event.target === event.currentTarget && setProcessVideoId('')}><div className={styles.dashboardProcessDrawer}><ProcessDetail videoId={processVideoId} embedded onClose={() => setProcessVideoId('')} onChanged={refreshWorkspace} /></div></div>}

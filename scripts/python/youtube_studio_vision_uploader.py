@@ -50,6 +50,7 @@ sys.path.insert(0, str(HERE))
 
 import studio_vision as sv  # noqa: E402
 import studio_learning as sl  # noqa: E402
+import studio_accounts as accounts  # noqa: E402
 
 MANIFEST_PATH = HERE / 'studio_templates.manifest.json'
 TEMPLATE_DIR = Path(os.getenv('YOUTUBE_STUDIO_TEMPLATE_DIR', 'config/studio_templates/default'))
@@ -289,7 +290,7 @@ class Session:
             if lines is None:
                 return None
             page_top = int(self._shot.shape[0] * sl.PAGE_TOP)
-            situation = sl.classify(lines, page_top)
+            situation = sl.classify(lines, page_top, extra_rules=self.store.rules())
             if situation:
                 self.store.seen(situation, self.stage, name)
                 shot = self.save_screenshot(f'situation-{situation["id"]}')
@@ -333,6 +334,12 @@ class Session:
                       note=f'"{name}" looked different; {detail}. Saved for next time.')
             else:
                 self.store.note('learn_failed', template=name, stage=self.stage, reason=detail)
+                # Nobody knows this screen: keep its text for Hermes, who can
+                # answer with a rule so the next time costs no call.
+                shot = self.save_screenshot('unknown-screen')
+                key, text = self.store.unknown(lines, self.stage, name, shot)
+                event('unknown_screen', stage=self.stage, key=key, target=name, screenshot=shot,
+                      note='Screen not recognised. Text on it: ' + ' | '.join(line.strip() for line in text.splitlines() if line.strip())[:600])
             return match
         return None
 
@@ -539,7 +546,7 @@ def studio_browser_command(window):
             for name in names:
                 path = shutil.which(name)
                 if path:
-                    return [path, *flags, STUDIO_URL]
+                    return accounts.profile_argv(path, STUDIO_URL) if accounts.active_account() else [path, *flags, STUDIO_URL]
     return None
 
 
@@ -644,7 +651,8 @@ def reset_browser(session):
             os.kill(pid, signal.SIGKILL)
             time.sleep(2)
         launch = os.getenv('YOUTUBE_STUDIO_BROWSER_LAUNCH', '')
-        argv = [part.replace('{url}', STUDIO_URL) for part in json.loads(launch)] if launch else [browser, STUDIO_URL]
+        argv = ([part.replace('{url}', STUDIO_URL) for part in json.loads(launch)] if launch
+                else accounts.profile_argv(browser, STUDIO_URL, new_instance=True))
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          close_fds=True, start_new_session=True)
         time.sleep(5)
@@ -663,7 +671,8 @@ def open_studio_tab():
             window, _pid, browser = found
             subprocess.run(['xdotool', 'windowactivate', '--sync', window], capture_output=True, timeout=30)
             flags = ['--new-tab'] if 'firefox' in os.path.basename(browser) else []
-            subprocess.run([browser, *flags, STUDIO_URL], capture_output=True, timeout=30)
+            argv = accounts.profile_argv(browser, STUDIO_URL) if accounts.active_account() else [browser, *flags, STUDIO_URL]
+            subprocess.run(argv, capture_output=True, timeout=30)
             return True
         return webbrowser.open(STUDIO_URL)
     except (OSError, subprocess.SubprocessError):
@@ -1043,12 +1052,20 @@ def main():
         try:
             if sl.LEARN_ENABLED:
                 calibration = sl.LearningStore().overlay(calibration)
+            calibration, account = accounts.apply_channel_check(calibration)
+            if account:
+                channel = account.get('channelName', '')
+                note = f'Uploading as {account["label"]}' + (f' ({channel})' if channel else '')
+                if not account.get('badge'):
+                    note += '; no channel check saved for this account'
+                event('progress', stage='account', percent=4, account=account['label'], channel=channel, note=note)
             matcher = sv.TemplateMatcher(TEMPLATE_DIR, calibration, extra_scales=ZOOM_SCALES)
             session = Session(Desktop(), matcher, run_dir)
             link = upload_with_recovery(payload, session)
         finally:
             release_lock()
-        emit('STUDIO_RESULT', {'ok': True, **link})
+        active = accounts.active_account()
+        emit('STUDIO_RESULT', {'ok': True, **link, **({'studioAccount': active['label'], 'studioChannel': active.get('channelName', '')} if active else {})})
         print(link['url'], flush=True)
         return EXIT_OK
     except StudioError as error:

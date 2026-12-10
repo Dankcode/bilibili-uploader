@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildPrompt, failureSignature, fallbackBackoff, localRule, newFailures, parseUsageLimit, parseVerdict, tick } from '../scripts/agent/watch_failed_jobs.mjs';
+import { buildPrompt, failureSignature, fallbackBackoff, localRule, newFailures, parseRule, parseUsageLimit, parseVerdict, saveStudioRule, tick } from '../scripts/agent/watch_failed_jobs.mjs';
 
 // Built in local time so clock-time parsing is checked the same way in any time zone.
 const now = new Date(2026, 11, 8, 10, 0, 0);
@@ -63,7 +63,7 @@ test('local rules: pre-send Studio screen failures and network errors, but not a
 });
 
 test('reads the verdict lines', () => {
-  assert.deepEqual(parseVerdict('blah\nCLASS: code bug\nCAUSE: c\nFIX: f\nOWNER: o'), { class: 'CODE BUG', cause: 'c', fix: 'f', owner: 'o' });
+  assert.deepEqual(parseVerdict('blah\nCLASS: code bug\nCAUSE: c\nFIX: f\nOWNER: o'), { class: 'CODE BUG', cause: 'c', fix: 'f', owner: 'o', rule: null });
   assert.equal(parseVerdict('no answer'), null);
 });
 
@@ -160,4 +160,17 @@ test('rule-matched failures are retried with no agent call, once; a repeat goes 
   const second = await withServer([{ id: 5, status: 'failed', updatedAt: 'b', currentStep: 'uploader:youtube', error }], () => tick({ env, log: () => {} }));
   assert.equal(agent.calls(), 1);
   assert.deepEqual(second.retries, []);
+});
+
+test('a Hermes rule for an unknown screen is checked, then saved for the uploader', () => {
+  assert.deepEqual(parseRule('cookie_banner | before you continue to youtube | dismiss_popup'), { id: 'cookie_banner', pattern: 'before you continue to youtube', fix: 'dismiss_popup' });
+  assert.equal(parseRule('x | a | dismiss_popup'), null, 'id too short, pattern too short');
+  assert.equal(parseRule('anything_goes | .* | restart_browser'), null, 'matches every screen');
+  assert.equal(parseRule('bad_fix | some prompt text | rm_rf'), null);
+  assert.equal(parseRule('bad_regex | (unclosed | defer'), null);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-rule-'));
+  saveStudioRule({ id: 'cookie_banner', pattern: 'before you continue to youtube', fix: 'dismiss_popup' }, { YOUTUBE_STUDIO_LEARN_DIR: directory });
+  const saved = JSON.parse(fs.readFileSync(path.join(directory, 'learned.json'), 'utf8'));
+  assert.equal(saved.rules.cookie_banner.fix, 'dismiss_popup');
+  assert.equal(saved.rules.cookie_banner.source, 'hermes');
 });

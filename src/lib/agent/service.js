@@ -21,6 +21,7 @@ import { listYouTubePosts, getYouTubePost, saveYouTubePost, claimYouTubePost, re
 import { naturalText } from '../ai/editorial.js';
 import { methodNeedsAuthorization, normalizeUploadMethod } from '../youtube/uploadMethod.js';
 import { getMetadataStyle, saveMetadataStyle } from '../operations/metadataStyle.js';
+import { listStudioAccounts, startAccountRun } from '../studio/accounts.js';
 
 export class AgentError extends Error {
   constructor(code, message, status = 400, details) { super(message); Object.assign(this, { code, status, details }); }
@@ -222,6 +223,7 @@ function searchCatalog(input) {
 }
 
 const readHandlers = {
+  list_studio_accounts: () => listStudioAccounts(),
   get_saved_upload: (input) => readSavedUpload(input.videoId),
   list_youtube_posts: (input) => ({ posts: listYouTubePosts(input.status || '') }),
   get_youtube_post: (input) => getYouTubePost(input.postId),
@@ -354,6 +356,19 @@ const writeHandlers = {
   submit_translation: (input, principal) => submitAgentTranslation(input.jobId, input.srt, principal),
   save_metadata_style: (input) => ({ style: saveMetadataStyle(input.prompt) }),
   cancel_job: jobWrite((job) => cancelJob(job.id)),
+  switch_studio_account: (input) => {
+    if (!input.back && !input.accountId) throw new AgentError('INVALID_INPUT', 'Give accountId, or back: true');
+    try { return startAccountRun(input.back ? 'back' : 'switch', { accountId: input.accountId || '' }); }
+    catch (error) { throw new AgentError(error.status === 409 ? 'PRECONDITION_FAILED' : 'INVALID_INPUT', error.message, error.status || 400); }
+  },
+  start_studio_signin: (input) => {
+    let result;
+    try { result = startAccountRun('new', { label: input.label }); }
+    catch (error) { throw new AgentError(error.status === 409 ? 'PRECONDITION_FAILED' : 'INVALID_INPUT', error.message, error.status || 400); }
+    const base = String(process.env.VIDEO_PUBLIC_URL || '').replace(/\/+$/, '');
+    return { ...result, signInUrl: base ? `${base}${result.signInPath}` : result.signInPath,
+      signInNote: 'Send signInUrl to the owner. It shows the upload computer\'s screen, where they sign in themselves (about 20 minutes). Poll list_studio_accounts until the account is ready.' };
+  },
   // scan_creator awaits the network, so executeOperation handles it separately.
 };
 

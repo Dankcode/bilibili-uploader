@@ -19,6 +19,7 @@ When the uploader cannot find a control or lands on an unexpected screen:
 Learned templates live beside the store (never over the calibrated set) and
 are overlaid on it at start-up. Delete the learn dir to forget everything.
 """
+import hashlib
 import json
 import os
 import re
@@ -80,7 +81,7 @@ SITUATIONS = (
     ('session_restore', "the browser's restore-session page", r'restore (previous )?session|this is embarrassing|start new session', 'restart_browser'),
     ('studio_error', 'a Studio error page', r'something went wrong|an error occurred|oops', 'restart_browser'),
     ('verification', "a Google \"verify it's you\" check", r"verify it.?s you|confirm it.?s you|not a robot|captcha", 'wait_for_human'),
-    ('signed_out', 'a Google sign-in page', r'choose an account|sign in to continue|to continue to youtube|use your google account', 'wait_for_human'),
+    ('signed_out', 'a Google sign-in page', r'choose an account|sign in to continue|to continue to youtube|use your google account|enter your password|forgot email\?', 'wait_for_human'),
     ('upload_limit', 'the daily upload limit notice', r'daily upload limit', 'defer'),
     ('offline', 'a no-connection page', r"no internet|you.?re offline|server not found|unable to connect|took too long to respond", 'restart_browser'),
 )
@@ -307,11 +308,15 @@ def front_url(lines, page_top_px):
     return None, None
 
 
-def classify(lines, page_top_px=0):
+FIXES = ('dismiss_popup', 'open_studio_tab', 'restart_browser', 'wait_for_human', 'defer')
+
+
+def classify(lines, page_top_px=0, extra_rules=()):
     """The first known situation on screen, or None:
-    {id, description, fix, evidence, box}."""
+    {id, description, fix, evidence, box}. Built-in situations first, then
+    rules Hermes added for screens nobody had seen (`extra_rules`)."""
     text = _plain(screen_text(lines))
-    for situation, description, pattern, fix in SITUATIONS:
+    for situation, description, pattern, fix in (*SITUATIONS, *extra_rules):
         match = re.search(pattern, text)
         if match:
             head = match.group(0)[:14]
@@ -323,6 +328,12 @@ def classify(lines, page_top_px=0):
         return {'id': 'not_studio', 'description': f'another site in front ({host})', 'fix': 'open_studio_tab',
                 'evidence': host, 'box': box}
     return None
+
+
+def screen_key(lines):
+    """Same screen, same key: the words on it without numbers."""
+    words = re.sub(r'\d+', '#', _plain(screen_text(lines)))[:2000]
+    return hashlib.sha1(words.encode('utf-8')).hexdigest()[:12]
 
 
 def dismiss_target(lines, situation):
@@ -351,6 +362,8 @@ class LearningStore:
         self.data.setdefault('templates', {})
         self.data.setdefault('situations', {})
         self.data.setdefault('history', [])
+        self.data.setdefault('rules', {})
+        self.data.setdefault('unknown', {})
 
     def save(self):
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -391,6 +404,27 @@ class LearningStore:
     def gave_up(self, situation_id):
         entry = self.data['situations'].get(situation_id) or {}
         return entry.get('unfixed', 0) >= 2 and entry.get('unfixed', 0) > entry.get('fixed', 0)
+
+    # -- screens nobody recognised, and the rules Hermes wrote for them
+    def unknown(self, lines, stage, target, screenshot=''):
+        key = screen_key(lines)
+        text = screen_text(lines)[:1500]
+        entry = self.data['unknown'].setdefault(key, {'seen': 0, 'text': text})
+        entry.update(seen=entry['seen'] + 1, lastAt=now_iso(), stage=stage, target=target, screenshot=screenshot)
+        self.note('unknown_screen', key=key, stage=stage, target=target)
+        return key, text
+
+    def rules(self):
+        """Hermes's rules as (id, description, pattern, fix); invalid ones skipped."""
+        rules = []
+        for rule_id, rule in self.data['rules'].items():
+            try:
+                re.compile(rule['pattern'])
+            except (re.error, KeyError, TypeError):
+                continue
+            if rule.get('fix') in FIXES:
+                rules.append((rule_id, rule.get('description') or rule_id.replace('_', ' '), rule['pattern'], rule['fix']))
+        return rules
 
     # -- templates
     def overlay(self, calibration):
