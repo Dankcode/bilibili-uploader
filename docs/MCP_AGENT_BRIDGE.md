@@ -140,3 +140,10 @@ worker is an MCP client of video-automation for video creation. Use processor
 `videoEditor` with `mode: "localize"` or `mode: "render"`; its endpoint defaults
 to `http://127.0.0.1:4560/mcp`. Model and editing configuration belongs to the
 editor. See [video creation](VIDEO_GENERATION.md) for media handoff and retries.
+
+## Editing published videos and connecting channels
+
+`list_published_videos`, `edit_video_description`, `list_video_edits` and
+`check_studio_channel` edit descriptions through YouTube Studio with channel,
+video and title checks; `connect_youtube_channel` and `get_youtube_connection`
+start a one-click API connection. See docs/STUDIO_DESCRIPTION_EDITS.md.

@@ -591,8 +591,33 @@ export function initDB() {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS agent_actions_created ON agent_actions(created_at);
+    -- Edits to videos already on YouTube, made through the Studio page
+    -- (lib/studio/edits.js). One row per request; before/after text and the
+    -- checks that passed are kept as the record of what changed.
+    CREATE TABLE IF NOT EXISTS studio_edits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      publication_id INTEGER, remote_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+      account_id TEXT NOT NULL DEFAULT '', field TEXT NOT NULL DEFAULT 'description',
+      new_text TEXT NOT NULL, before_text TEXT DEFAULT '', after_text TEXT DEFAULT '',
+      expected_title TEXT DEFAULT '', check_only INTEGER DEFAULT 0, accept_title INTEGER DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'queued', code TEXT DEFAULT '', error TEXT DEFAULT '',
+      checks_json TEXT DEFAULT '[]', shot TEXT DEFAULT '', requested_by TEXT DEFAULT '',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    -- A batch is what one request sent (one video or many); its summary is
+    -- the report the console and Hermes get when the server has finished it.
+    CREATE TABLE IF NOT EXISTS studio_edit_batches (
+      id TEXT PRIMARY KEY, requested_by TEXT NOT NULL DEFAULT '', total INTEGER NOT NULL DEFAULT 0,
+      summary_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, finished_at TEXT NOT NULL DEFAULT '',
+      reported_at TEXT NOT NULL DEFAULT '', seen_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS studio_edits_remote ON studio_edits(remote_id, id);
+    CREATE INDEX IF NOT EXISTS studio_edits_status ON studio_edits(status, id);
   `);
   addColumnIfMissing('video_job_steps', 'metrics_json', "TEXT DEFAULT '{}'");
+  // Studio edits are run by the worker process: who claimed a row, when it last
+  // showed life, what it is doing, and when to try again after a busy lock.
+  for (const column of ['batch_id', 'note', 'worker_id', 'started_at', 'finished_at', 'heartbeat_at', 'retry_after']) addColumnIfMissing('studio_edits', column, "TEXT NOT NULL DEFAULT ''");
   // Connection outcomes are shared by the Connections screen, overview rail,
   // and diagnostics. Keep these additive for installations created before the
   // health model existed.

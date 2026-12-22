@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3, Library, Menu, PanelLeftClose, PanelLeftOpen, PlugZap,
-  Stethoscope, Workflow, X, LayoutDashboard, Inbox, Server, Send, Camera, UserRound,
+  Stethoscope, Workflow, X, LayoutDashboard, Inbox, Server, Send, Camera, UserRound, MonitorSmartphone,
 } from 'lucide-react';
 import AutomationHub from '@/components/AutomationHub';
 import OperationsOverview from '@/components/OperationsOverview';
@@ -17,6 +17,8 @@ import AgentActivity from '@/components/AgentActivity';
 import PublishCenter from '@/components/PublishCenter';
 import StudioRuns from '@/components/StudioRuns';
 import StudioAccounts from '@/components/StudioAccounts';
+import ChannelWall from '@/components/ChannelWall';
+import EditReports from '@/components/EditReports';
 import ScreenshotViewer from '@/components/ScreenshotViewer';
 import styles from './page.module.css';
 
@@ -25,6 +27,7 @@ const NAV_GROUPS = [
     label: 'Workspace',
     items: [
       ['overview', 'Overview', LayoutDashboard, 'Health, active work, next uploads.'],
+      ['wall', 'Channel wall', MonitorSmartphone, 'Every YouTube account and what it is doing.'],
       ['library', 'Manage Automated Tasks', Library, 'Every task and its runs.'],
       ['automation', 'Create New Automations', Workflow, 'Pick videos, set a schedule.'],
       ['publish', 'Publish', Send, 'Uploads, budget, receipts.'],
@@ -160,6 +163,7 @@ export default function Dashboard() {
 
         <main className={styles.opsContent}>
           {activeView === 'overview' && <OperationsOverview payload={overviewPayload} loading={overviewLoading} error={overviewError} onRefresh={refreshWorkspace} onNavigate={navigate} onOpenProcess={setProcessVideoId} />}
+          {activeView === 'wall' && <ChannelWall attention={overviewPayload?.overview?.attention?.items} onNavigate={navigate} onOpenProcess={setProcessVideoId} />}
           {activeView === 'library' && <VideoLibrary refreshKey={refreshKey} />}
           {activeView === 'automation' && <AutomationHub onQueued={refreshWorkspace} youtubeAuthorizations={youtubeAuthorizations} />}
           {activeView === 'analytics' && <VideoAnalytics refreshKey={refreshKey} />}
@@ -174,6 +178,7 @@ export default function Dashboard() {
         </main>
         {processVideoId && <div className={styles.modalOverlay} onMouseDown={(event) => event.target === event.currentTarget && setProcessVideoId('')}><div className={styles.dashboardProcessDrawer}><ProcessDetail videoId={processVideoId} embedded onClose={() => setProcessVideoId('')} onChanged={refreshWorkspace} /></div></div>}
       </div>
+      <EditReports onOpen={() => navigate('wall')} />
       <ScreenshotViewer initialPath={viewerPath} onShowRun={(run) => { setFocusRun(run); navigate('screenshots'); }} onDeleted={() => setRefreshKey((value) => value + 1)} />
     </div>
   );

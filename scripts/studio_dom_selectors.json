@@ -1,0 +1,13 @@
+{
+  "_about": "How the Studio editor finds things on studio.youtube.com. Each entry is a list tried in order. These follow Studio's page as last known and have NOT been checked against the live page from this repo: run a check-only edit on one video first (Channel wall > Published videos > Check). If Studio changes, edit this file; no code change is needed.",
+  "verifiedAgainstLiveStudio": false,
+  "titleBox": ["ytcp-video-title #textbox", "#title-textarea #textbox", "#title-textarea [contenteditable='true']"],
+  "descriptionBox": ["ytcp-video-description #textbox", "#description-textarea #textbox", "#description-textarea [contenteditable='true']"],
+  "saveButton": ["ytcp-button#save", "#save"],
+  "videoLink": ["ytcp-video-info a[href]", ".video-url-fadeable a[href]", "a[href*='youtu.be/']"],
+  "channelName": ["ytcp-navigation-drawer #entity-name", "#entity-name", "ytcp-navigation-drawer .entity-name"],
+  "channelLink": ["ytcp-navigation-drawer a[href*='/channel/UC']", "a[href*='youtube.com/channel/UC']"],
+  "errorToast": ["ytcp-toast", "tp-yt-paper-toast"],
+  "ytcfgKeys": ["CHANNEL_ID"],
+  "signedOutUrl": ["accounts\\.google\\.com", "/ServiceLogin"]
+}
