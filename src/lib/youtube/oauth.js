@@ -302,7 +302,7 @@ export async function completeWebYouTubeAuthorization({ state, code, error } = {
       autoNameToken,
     };
     saveCompletedAuthorization(result);
-    return result;
+    return autoConfirm(result);
   } catch {
     try { fs.unlinkSync(youtubeTokenPath(credentialRef)); } catch { /* no token to remove */ }
     return finishAsError(credentialRef, clientRef, 'Google/YouTube authorization did not complete. Check consent, enabled YouTube APIs, and local OAuth client configuration.');
@@ -346,11 +346,13 @@ export function startYouTubeAuthorization(input, legacyExpectedEmail = '') {
       completedAuthorizations.set(credentialRef, { credentialRef, clientRef, state: 'error', message: 'OAuth authorization did not expose a YouTube channel.' });
       return;
     }
-    completedAuthorizations.set(credentialRef, {
+    const confirmable = {
       credentialRef, clientRef, state: 'confirm', message: 'Choose and confirm the YouTube channel returned by Google before enabling uploads.',
       candidate: { emailAddress: result.emailAddress, googleSubject: result.googleSubject || '', channels },
       autoNameToken: Boolean(state.autoNameToken),
-    });
+    };
+    completedAuthorizations.set(credentialRef, confirmable);
+    autoConfirm(confirmable);
   });
   return publicStatus(credentialRef);
 }
@@ -394,3 +396,31 @@ export function confirmYouTubeAuthorization({ credentialRef, channelId } = {}) {
 }
 
 export function getYouTubeAuthorizationStatus(credentialRef) { return publicStatus(credentialRef); }
+
+/**
+ * A YouTube Data API client for one saved authorization, from its local
+ * client file and token. Refreshed access tokens are written back. Read-only
+ * use (videos.list) needs only the youtube.readonly scope every connection has.
+ */
+export function youtubeApiForAuthorization({ clientRef, credentialRef }) {
+  const client = readLocalOAuthClient(clientRef);
+  const tokenPath = youtubeTokenPath(credentialRef);
+  const saved = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
+  const oauth = new google.auth.OAuth2(client.configuration.client_id, client.configuration.client_secret, client.redirectUris[0] || WEB_OAUTH_REDIRECT_URI);
+  oauth.setCredentials({
+    refresh_token: saved.refresh_token,
+    access_token: saved.access_token || saved.token || undefined,
+    expiry_date: saved.expiry_date || (saved.expiry ? Date.parse(saved.expiry) : undefined),
+  });
+  oauth.on('tokens', (tokens) => {
+    try { writeOwnerOnly(tokenPath, JSON.stringify({ ...saved, ...tokens, refresh_token: tokens.refresh_token || saved.refresh_token })); } catch { /* next call refreshes again */ }
+  });
+  return google.youtube({ version: 'v3', auth: oauth });
+}
+
+/** One click: when Google returns exactly one channel, connect it without a second "choose channel" step. */
+function autoConfirm(result) {
+  if (result?.state !== 'confirm' || !result.autoNameToken || result.candidate?.channels?.length !== 1) return result;
+  try { return confirmYouTubeAuthorization({ credentialRef: result.credentialRef, channelId: result.candidate.channels[0].channelId }); }
+  catch { return result; }
+}

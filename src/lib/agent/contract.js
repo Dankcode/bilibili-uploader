@@ -92,6 +92,33 @@ export const operations = [
   operation('start_studio_signin', 'Start Studio sign-in', 'Add a YouTube account: opens Google sign-in in a new browser profile on the upload computer and returns signInUrl. Send that link to the owner; they sign in there themselves. Never ask for or handle the password.', 'POST', '/start-studio-signin', {
     ...write, label: string(60),
   }, ['label', 'idempotencyKey']),
+  operation('list_published_videos', 'List published videos', 'Videos the app uploaded that are on YouTube: video ID, channel, title, the description the app knows, and the last edit. Use before edit_video_description.', 'GET', '/published-videos', {
+    channelId: { type: 'string', pattern: '^UC[\\w-]{22}$' }, limit: { type: 'integer', minimum: 1, maximum: 100 },
+  }),
+  operation('edit_video_description', 'Edit a published video description', 'Replace the description of a video already on YouTube, through the YouTube Studio page in the Studio account that holds its channel. Before typing it checks the channel (app record, YouTube API when connected, and Studio itself), the video and the title; after saving it reloads Studio and checks again. Any mismatch stops it with nothing changed. checkOnly runs every check and saves nothing. It is queued and the server works through the queue in order; you get an edit_batch_finished event when it is done, or poll list_video_edits with batchId. A queued edit for the same video is replaced by the newer text.', 'POST', '/edit-video-description', {
+    ...write, remoteId: { type: 'string', pattern: '^[A-Za-z0-9_-]{11}$' }, description: { type: 'string', maxLength: 5000 },
+    accountId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$', description: 'Studio account to use. Default: the account known to hold the video\'s channel.' },
+    checkOnly: { type: 'boolean' }, acceptTitle: { type: 'boolean', description: 'Only after a TITLE_MISMATCH, when the owner confirmed it is the right video.' },
+  }, ['remoteId', 'description', 'idempotencyKey']),
+  operation('edit_video_descriptions', 'Edit several published descriptions', 'Queue up to 50 description changes as one batch; the server applies them one after another through Studio with the same checks as edit_video_description, and reports the batch once when all are finished (edit_batch_finished event; or poll list_video_edits with batchId). If any item cannot be queued, none is, and each problem is listed.', 'POST', '/edit-video-descriptions', {
+    ...write, items: { type: 'array', minItems: 1, maxItems: 50, items: object({
+      remoteId: { type: 'string', pattern: '^[A-Za-z0-9_-]{11}$' }, description: { type: 'string', maxLength: 5000 },
+      accountId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$' }, checkOnly: { type: 'boolean' }, acceptTitle: { type: 'boolean' },
+    }, ['remoteId', 'description']) },
+  }, ['items', 'idempotencyKey']),
+  operation('list_video_edits', 'List description edits', 'Edits made through Studio, newest first: status (queued with queuePosition, running with a note, done, checked, noop, failed, canceled), each check that passed, before/after text, and for failures a code and fixableBy (owner or agent). With batchId, also the batch and its summary once finished.', 'GET', '/video-edits', {
+    remoteId: { type: 'string', pattern: '^[A-Za-z0-9_-]{11}$' }, batchId: { type: 'string', pattern: '^edits-[a-f0-9-]{1,40}$' },
+    limit: { type: 'integer', minimum: 1, maximum: 100 },
+  }),
+  operation('check_studio_channel', 'Check a Studio account\'s channel', 'Open Studio in one account\'s browser profile and record which channel it is signed in to, so edits can pick the right account. Waits for any upload using the screen.', 'POST', '/check-studio-channel', {
+    ...write, accountId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$' },
+  }, ['accountId', 'idempotencyKey']),
+  operation('connect_youtube_channel', 'Connect a YouTube channel to the API', 'Start a YouTube API connection and return authorizationUrl. Send it to the owner: one Google consent click connects the channel (when the Google account has one channel). Never ask for or handle a password. Poll get_youtube_connection with connectionId.', 'POST', '/connect-youtube-channel', {
+    ...write, expectedEmail: { type: 'string', maxLength: 254, description: 'Optional: refuse any other Google account.' },
+  }, ['idempotencyKey']),
+  operation('get_youtube_connection', 'Read a YouTube connection', 'State of a connection started with connect_youtube_channel: redirect (waiting for the owner), confirm (the Google account has several channels: the owner picks one in Connections), connected, or error.', 'GET', '/youtube-connection', {
+    connectionId: { type: 'string', pattern: '^[A-Za-z0-9_-]{3,120}$' },
+  }, ['connectionId']),
   operation('cancel_job', 'Cancel job', 'Cancel queued/review jobs or persist a cancellation request for a running worker. Running work stops between steps, not mid-upload.', 'POST', '/cancel-job', jobWrite, ['jobId', 'ifMatch', 'idempotencyKey']),
 ];
 export const resources = [
