@@ -22,6 +22,8 @@ import { naturalText } from '../ai/editorial.js';
 import { methodNeedsAuthorization, normalizeUploadMethod } from '../youtube/uploadMethod.js';
 import { getMetadataStyle, saveMetadataStyle } from '../operations/metadataStyle.js';
 import { listStudioAccounts, startAccountRun } from '../studio/accounts.js';
+import { checkStudioChannel, getBatch, listEdits, listPublishedVideos, queueDescriptionEdit, queueDescriptionEdits } from '../studio/edits.js';
+import { getYouTubeAuthorizationStatus, startDefaultYouTubeAuthorization } from '../youtube/oauth.js';
 
 export class AgentError extends Error {
   constructor(code, message, status = 400, details) { super(message); Object.assign(this, { code, status, details }); }
@@ -224,6 +226,9 @@ function searchCatalog(input) {
 
 const readHandlers = {
   list_studio_accounts: () => listStudioAccounts(),
+  list_published_videos: (input) => ({ videos: listPublishedVideos(input) }),
+  list_video_edits: (input) => ({ edits: listEdits(input), ...(input.batchId ? { batch: getBatch(input.batchId) } : {}) }),
+  get_youtube_connection: (input) => connectionStatus(getYouTubeAuthorizationStatus(input.connectionId)),
   get_saved_upload: (input) => readSavedUpload(input.videoId),
   list_youtube_posts: (input) => ({ posts: listYouTubePosts(input.status || '') }),
   get_youtube_post: (input) => getYouTubePost(input.postId),
@@ -327,6 +332,15 @@ function retry(job, input, principal) {
   else retryJob(job.id);
 }
 
+/** A connection's state with nothing secret in it: Google's consent link is meant for the owner. */
+function connectionStatus(status = {}) {
+  const { credentialRef, state, message, authorizationUrl, candidate, authorization } = status;
+  // Named connectionId here: it is a reference, not a secret, and must survive the log filter for polling.
+  return { connectionId: credentialRef, state, message, authorizationUrl,
+    channels: candidate?.channels?.map(({ channelId, channelTitle }) => ({ channelId, channelTitle })),
+    channel: authorization ? { id: authorization.id, channelId: authorization.channelId, channelTitle: authorization.channelTitle } : undefined };
+}
+
 const writeHandlers = {
   save_upload_metadata: (input) => saveUploadMetadata(input),
   queue_saved_uploads: (input, principal) => {
@@ -368,6 +382,25 @@ const writeHandlers = {
     const base = String(process.env.VIDEO_PUBLIC_URL || '').replace(/\/+$/, '');
     return { ...result, signInUrl: base ? `${base}${result.signInPath}` : result.signInPath,
       signInNote: 'Send signInUrl to the owner. It shows the upload computer\'s screen, where they sign in themselves (about 20 minutes). Poll list_studio_accounts until the account is ready.' };
+  },
+  edit_video_description: (input, principal) => {
+    try { const { batch, ...edit } = queueDescriptionEdit(input, principal); return { edit, batch, nextAction: 'wait for edit_batch_finished, or list_video_edits with batchId' }; }
+    catch (error) { throw new AgentError(error.code && /^[A-Z_]+$/.test(error.code) ? error.code : 'INVALID_INPUT', error.message, error.status || 400, error.problems); }
+  },
+  edit_video_descriptions: (input, principal) => {
+    try { return { ...queueDescriptionEdits(input.items, principal), nextAction: 'wait for edit_batch_finished, or list_video_edits with batchId' }; }
+    catch (error) { throw new AgentError(error.code && /^[A-Z_]+$/.test(error.code) ? error.code : 'INVALID_INPUT', error.message, error.status || 400, error.problems); }
+  },
+  check_studio_channel: (input) => {
+    try { return { server: checkStudioChannel(input.accountId), nextAction: 'list_studio_accounts' }; }
+    catch (error) { throw new AgentError(error.code || 'INVALID_INPUT', error.message, error.status || 400); }
+  },
+  connect_youtube_channel: (input) => {
+    const status = startDefaultYouTubeAuthorization({ expectedEmail: input.expectedEmail || '' });
+    return { ...connectionStatus(status), nextAction: 'get_youtube_connection',
+      ownerNote: status.authorizationUrl
+        ? `Send authorizationUrl to the owner. Google returns them to ${process.env.YOUTUBE_WEB_OAUTH_REDIRECT_URI || 'http://localhost:4455/'}, so open it on a browser that reaches this app there. One consent click connects the channel.`
+        : 'Google sign-in opened in a browser on the app computer; the owner finishes it there.' };
   },
   // scan_creator awaits the network, so executeOperation handles it separately.
 };

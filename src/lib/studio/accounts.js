@@ -36,7 +36,7 @@ export function listStudioAccounts() {
       .map(([id, account]) => ({
         id, label: account.label || id, channelName: account.channelName || '', status: account.status || '',
         createdAt: account.createdAt || '', signedInAt: account.signedInAt || '', lastUsedAt: account.lastUsedAt || '',
-        channelCheck: Boolean(account.badge),
+        channelCheck: Boolean(account.badge), channelId: account.channelId || '', channelCheckedAt: account.channelCheckedAt || '',
       }))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     run: runSummary(),

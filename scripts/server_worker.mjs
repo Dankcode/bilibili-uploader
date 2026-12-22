@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 
 process.env.VIDEO_PROCESS_ROLE = 'worker';
 
-const [{ default: db, closeDB }, pipeline, { WorkflowService }, runtimeSettings, mediaRetention, mailStore, mailWorker] = await Promise.all([
+const [{ default: db, closeDB }, pipeline, { WorkflowService }, runtimeSettings, mediaRetention, mailStore, mailWorker, studioEdits] = await Promise.all([
   import('../src/lib/db/sqlite.js'),
   import('../src/lib/pipeline/pipeline.js'),
   import('../src/lib/services/WorkflowService.js'),
@@ -11,6 +11,7 @@ const [{ default: db, closeDB }, pipeline, { WorkflowService }, runtimeSettings,
   import('../src/lib/operations/mediaRetention.js'),
   import('../src/lib/mail/store.js'),
   import('../src/lib/mail/worker.js'),
+  import('../src/lib/studio/edits.js'),
 ]);
 
 const workerId = `pipeline-${os.hostname()}-${process.pid}-${randomUUID().slice(0, 6)}`;
@@ -52,7 +53,8 @@ process.on('SIGTERM', () => stop('SIGTERM'));
 
 const recovered = pipeline.recoverStaleJobs();
 const recoveredMail = mailWorker.recoverStaleMailOutbox();
-console.log(`[Worker] ${workerId} started${recovered ? `; recovered ${recovered} stale job(s)` : ''}${recoveredMail ? `; recovered ${recoveredMail} mail item(s)` : ''}`);
+const recoveredEdits = studioEdits.recoverStaleEdits();
+console.log(`[Worker] ${workerId} started${recovered ? `; recovered ${recovered} stale job(s)` : ''}${recoveredMail ? `; recovered ${recoveredMail} mail item(s)` : ''}${recoveredEdits ? `; ${recoveredEdits} interrupted Studio edit(s) need checking` : ''}`);
 
 while (!stopping) {
   const settings = runtimeSettings.readRuntimeSettings();
@@ -91,12 +93,16 @@ while (!stopping) {
       lastSchedulerRun = Date.now();
     }
 
+    // Pipeline jobs and Studio edits take turns, so a long upload queue never
+    // holds back edits someone is waiting on (and the reverse).
     let processed = 0;
+    let edited = 0;
     while (!stopping) {
       const jobId = await pipeline.runNextQueuedJob();
-      if (!jobId) break;
-      processed += 1;
-      heartbeat('online', { lastJobId: jobId, jobsProcessedThisCycle: processed });
+      if (jobId) { processed += 1; heartbeat('online', { lastJobId: jobId, jobsProcessedThisCycle: processed }); }
+      const editRan = !stopping && await studioEdits.runNextEditBatch(workerId);
+      if (editRan) { edited += 1; heartbeat('online', { studioEditSessionsThisCycle: edited }); }
+      if (!jobId && !editRan) break;
     }
   } catch (error) {
     console.error('[Worker] Cycle failed:', error);
